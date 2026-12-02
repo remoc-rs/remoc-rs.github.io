@@ -345,7 +345,7 @@ counter.<span class="f">increase</span>(<span class="n">45</span>).<span class="
                         <code>AsyncWrite</code> pair or a <code>Sink</code> and <code>Stream</code> of
                         packets. Worked examples cover TCP, TLS, QUIC, WebSockets and pipes.
                     </p>
-                    <p><a href="https://docs.rs/remoc/latest/remoc/transports/index.html">transports &rarr;</a></p>
+                    <p><a href="#transports">Transports &rarr;</a></p>
                 </article>
                 <article>
                     <h3>Independent back pressure
@@ -442,7 +442,102 @@ counter.<span class="f">increase</span>(<span class="n">45</span>).<span class="
             </div>
         </section>
 
-        <section id="connection-resilience" class="section alt">
+        <section id="transports" class="section alt">
+            <div class="wrap">
+                <h2>Bring your own transport</h2>
+                <p class="section-lead">
+                    Remoc implements no transport itself and depends on no networking crate.
+                    Pass any <code>AsyncRead</code> and <code>AsyncWrite</code> pair or any
+                    <code>Sink</code> and <code>Stream</code> of bytes.<br>
+                    <br>
+                    Click a transport for a worked example.
+                </p>
+
+                <div class="transport-grid">
+                    <a class="transport-card" href="https://docs.rs/remoc/latest/remoc/transports/tcp/index.html">
+                        <svg class="transport-icon" aria-hidden="true"><use href="#transport-tcp"/></svg>
+                        <span class="transport-card-text">
+                            <strong>TCP</strong>
+                            <span>tokio</span>
+                        </span>
+                        <span class="transport-card-arrow" aria-hidden="true">&rarr;</span>
+                    </a>
+                    <a class="transport-card" href="https://docs.rs/remoc/latest/remoc/transports/tls/index.html">
+                        <svg class="transport-icon" aria-hidden="true"><use href="#transport-tls"/></svg>
+                        <span class="transport-card-text">
+                            <strong>TLS</strong>
+                            <span>tokio-rustls</span>
+                        </span>
+                        <span class="transport-card-arrow" aria-hidden="true">&rarr;</span>
+                    </a>
+                    <a class="transport-card" href="https://docs.rs/remoc/latest/remoc/transports/quic/index.html">
+                        <svg class="transport-icon" aria-hidden="true"><use href="#transport-quic"/></svg>
+                        <span class="transport-card-text">
+                            <strong>QUIC</strong>
+                            <span>quinn</span>
+                        </span>
+                        <span class="transport-card-arrow" aria-hidden="true">&rarr;</span>
+                    </a>
+                    <a class="transport-card" href="https://docs.rs/remoc/latest/remoc/transports/websocket/index.html">
+                        <svg class="transport-icon" aria-hidden="true"><use href="#transport-websocket"/></svg>
+                        <span class="transport-card-text">
+                            <strong>WebSocket</strong>
+                            <span>tokio-tungstenite, axum</span>
+                        </span>
+                        <span class="transport-card-arrow" aria-hidden="true">&rarr;</span>
+                    </a>
+                    <a class="transport-card" href="https://docs.rs/remoc/latest/remoc/transports/websocket/index.html#web-client">
+                        <svg class="transport-icon" aria-hidden="true"><use href="#transport-web"/></svg>
+                        <span class="transport-card-text">
+                            <strong>WebSocket from a browser</strong>
+                            <span>websocket-web</span>
+                        </span>
+                        <span class="transport-card-arrow" aria-hidden="true">&rarr;</span>
+                    </a>
+                    <!-- TODO: switch to https://docs.rs/remoc/latest/remoc/transports/unix/index.html after the next Remoc release -->
+                    <a class="transport-card" href="{{ site.repo }}/blob/master/remoc/src/connect/transports/unix.rs">
+                        <svg class="transport-icon" aria-hidden="true"><use href="#transport-unix"/></svg>
+                        <span class="transport-card-text">
+                            <strong>Unix domain sockets</strong>
+                            <span>tokio</span>
+                        </span>
+                        <span class="transport-card-arrow" aria-hidden="true">&rarr;</span>
+                    </a>
+                    <a class="transport-card" href="https://docs.rs/remoc/latest/remoc/transports/named_pipe/index.html">
+                        <svg class="transport-icon" aria-hidden="true"><use href="#transport-pipe"/></svg>
+                        <span class="transport-card-text">
+                            <strong>Windows named pipes</strong>
+                            <span>tokio</span>
+                        </span>
+                        <span class="transport-card-arrow" aria-hidden="true">&rarr;</span>
+                    </a>
+                    <a class="transport-card" href="https://docs.rs/remoc/latest/remoc/transports/process/index.html">
+                        <svg class="transport-icon" aria-hidden="true"><use href="#transport-process"/></svg>
+                        <span class="transport-card-text">
+                            <strong>Pipes to a child process</strong>
+                            <span>tokio</span>
+                        </span>
+                        <span class="transport-card-arrow" aria-hidden="true">&rarr;</span>
+                    </a>
+                    <a class="transport-card" href="https://docs.rs/remoc/latest/remoc/transports/aggligator/index.html">
+                        <svg class="transport-icon" aria-hidden="true"><use href="#transport-aggligator"/></svg>
+                        <span class="transport-card-text">
+                            <strong>Aggregated and resilient links</strong>
+                            <span>aggligator</span>
+                        </span>
+                        <span class="transport-card-arrow" aria-hidden="true">&rarr;</span>
+                    </a>
+                </div>
+
+                <p class="section-foot">
+                    Any other ordered, reliable byte or packet stream, such as a
+                    <a href="https://docs.rs/tokio-serial">serial link</a> or
+                    <a href="https://docs.rs/bluer">Bluetooth L2CAP</a>, works the same way.
+                </p>
+            </div>
+        </section>
+
+        <section id="connection-resilience" class="section">
             <div class="wrap home-promo">
                 <div class="home-promo-copy">
                     <h2>Connection resilience with Aggligator</h2>
@@ -465,7 +560,7 @@ counter.<span class="f">increase</span>(<span class="n">45</span>).<span class="
             </div>
         </section>
 
-        <section id="topics" class="section">
+        <section id="topics" class="section alt">
             <div class="wrap">
                 <h2>Rust communication guides</h2>
                 <p class="section-lead">
