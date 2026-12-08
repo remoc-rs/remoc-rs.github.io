@@ -52,6 +52,23 @@ nav_url: /examples/channels.html
                     <a href="/multiplexing.html">multiplexing channels over one TCP
                         connection</a> for how the request and sequence share the socket.
                 </p>
+                <h3>How a new channel is opened</h3>
+                <p>
+                    Opening the channel needs no extra step. The client creates it locally with
+                    <code>rch::mpsc::channel()</code> and puts the sender into its request, which
+                    travels over the base channel that was set up together with the connection.
+                    When the server receives the request, Remoc connects the sender to the receiver
+                    that stayed with the client. The server can then send the numbers right away,
+                    and they arrive over the same TCP connection.
+                </p>
+                <figure class="diagram">
+                    {% include diagram-channels.svg %}
+                    <figcaption>
+                        Any channel can carry another, so the same works when a sender is passed
+                        as an argument to a remote call. Here the request is a plain message on
+                        the base channel.
+                    </figcaption>
+                </figure>
             </div>
         </section>
 

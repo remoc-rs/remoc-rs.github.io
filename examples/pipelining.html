@@ -49,6 +49,21 @@ nav_url: /examples/channels.html
                     <code>#[pipelinable]</code>. This adds a pipelined calling variant without
                     changing how ordinary callers use the method.
                 </p>
+                <h3>What pipelining saves</h3>
+                <p>
+                    The sequential caller must wait for the counter client before it can use it,
+                    and then for each result before making the next call. Thus every call costs
+                    a full round trip. The pipelined caller sends all calls at once and only waits
+                    for the last result, so the calls share a single round trip.
+                </p>
+                <figure class="diagram">
+                    {% include diagram-pipelining.svg %}
+                    <figcaption>
+                        The diagram makes one more call than the example, namely a second
+                        <code>increase</code>. The pipelined version still needs only one round
+                        trip, no matter how many calls are queued on the counter.
+                    </figcaption>
+                </figure>
             </div>
         </section>
 
