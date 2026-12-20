@@ -1,0 +1,315 @@
+---
+layout: base
+project: remoc
+title: "RPC and channels over iroh in Rust"
+description: >-
+  Call Rust traits and pass typed channels over an iroh connection. Peer-to-peer RPC
+  with callbacks between machines behind NAT, and a comparison with irpc.
+social_description: >-
+  Remote trait calls, channels and callbacks between two machines behind NAT, using
+  Remoc over a peer-to-peer connection of iroh.
+canonical: /iroh.html
+faq:
+  - q: "Does iroh have RPC?"
+    a: >-
+      iroh itself provides connections and streams of bytes. Its developers also maintain
+      irpc, a minimal RPC library for iroh. You can also run Remoc over a stream of iroh, which
+      gives you remote traits, callbacks and channels that can be sent inside messages.
+  - q: "How do I send a channel over iroh?"
+    a: >-
+      Open a stream of iroh and establish a Remoc connection over it. Then create a channel
+      from <code>remoc::rch</code> and send one of its halves to the other peer, either inside a
+      message or as an argument or return value of a remote call.
+  - q: "Can both peers call each other?"
+    a: >-
+      Yes. It does not matter which of them has established the connection. Each peer can
+      send a client for its own objects to the other one.
+  - q: "Does it work in a web browser?"
+    a: >-
+      Yes. Both iroh and Remoc can be compiled to WebAssembly. Connections from a browser
+      always go through a relay server, but remain encrypted between the peers. The
+      <a href="/examples/whiteboard.html">whiteboard example</a> connects two browsers.
+  - q: "Can I use it together with other iroh protocols?"
+    a: >-
+      Yes. Each protocol has its own ALPN identifier, so a single iroh endpoint can serve your
+      Remoc interface next to other protocols, such as iroh-blobs or iroh-gossip.
+  - q: "Do I need a relay server?"
+    a: >-
+      iroh uses a relay server for establishing the connection and if no direct connection is
+      possible. The public relay servers are intended for development and testing. For
+      production use, run your own or use a hosted one.
+---
+
+    <header class="page-header">
+        {% include nav.html %}
+
+        <div class="wrap">
+            <h1>RPC and channels over iroh in Rust</h1>
+            <p class="lead">
+                <a href="https://www.iroh.computer/">iroh</a> connects two machines by their public
+                key, even if both are behind NAT. <a href="/">Remoc</a> runs over such a
+                connection and lets you call Rust traits, pass channels and receive callbacks
+                across it.
+            </p>
+        </div>
+    </header>
+
+    <main id="content">
+        <section class="section">
+            <div class="wrap narrow">
+                <h2>From a connection to an interface</h2>
+                <p>
+                    With iroh you no longer need to care about IP addresses, open ports and
+                    certificates. You dial the public key of the other machine and get an encrypted
+                    QUIC connection. What you can send over it are streams of bytes, so the next
+                    step is to define a protocol for your application.
+                </p>
+                <p>
+                    Remoc takes care of this step. Your interface is a Rust trait, arguments and
+                    results are Serde types, and <a href="/remote-channels.html">channels</a> can be
+                    sent in both directions. Since no peer is special, both can provide objects
+                    and call those of the other one.
+                </p>
+                <p>
+                    No integration crate is needed for that. A stream of iroh implements
+                    <code>AsyncRead</code> and <code>AsyncWrite</code>, so it is passed to
+                    <a href="https://docs.rs/remoc/latest/remoc/struct.Connect.html#method.io"><code>Connect::io</code></a>
+                    just like a TCP connection.
+                </p>
+            </div>
+        </section>
+
+        <section class="section alt">
+            <div class="wrap">
+                <h2 id="example">Controlling a machine behind NAT</h2>
+                <p class="section-lead">
+                    In this example an operator controls a machine somewhere on the internet. The
+                    machine can be asked for its operating system and uptime, and it calls the
+                    operator back for confirmation before it restarts.
+                </p>
+
+                <figure class="code-single">
+                    <figcaption>The interface</figcaption>
+                    <pre><code><span class="c">/// Provided by the machine that should be reachable from everywhere.
+///
+/// This trait is the whole protocol. The attribute generates `MachineClient`, which
+/// implements the trait by forwarding each call to the other side, and servers such as
+/// `MachineServerShared`, which execute these calls on your object.
+///
+/// A call over the network can always fail, for example because the connection was lost.
+/// Thus, every method returns a `Result` with an error that can represent this.
+</span><span class="a">#[rtc::remote]</span>
+<span class="k">pub</span> <span class="k">trait</span> Machine {
+    <span class="c">/// Returns the operating system of the machine.
+</span>    <span class="k">async</span> <span class="k">fn</span> <span class="f">os</span>(&amp;<span class="k">self</span>) -&gt; <span class="t">Result</span>&lt;<span class="t">String</span>, rtc::CallError&gt;;
+
+    <span class="c">/// Returns a channel that receives the uptime every second.
+</span>    <span class="c">///
+</span>    <span class="c">/// The receiver is an ordinary return value. Remoc connects it to the sender, which
+</span>    <span class="c">/// stays on the machine, and the values are sent over the existing connection.
+</span>    <span class="k">async</span> <span class="k">fn</span> <span class="f">uptime</span>(&amp;<span class="k">self</span>) -&gt; <span class="t">Result</span>&lt;rch::mpsc::Receiver&lt;Duration&gt;, rtc::CallError&gt;;
+
+    <span class="c">/// Restarts the machine, if the operator agrees.
+</span>    <span class="c">///
+</span>    <span class="c">/// The argument is a client for an object that lives at the operator. The machine can
+</span>    <span class="c">/// use it to call back, without the operator having to accept a connection.
+</span>    <span class="k">async</span> <span class="k">fn</span> <span class="f">restart</span>(&amp;<span class="k">self</span>, operator: <span class="t">OperatorClient</span>) -&gt; <span class="t">Result</span>&lt;<span class="t">bool</span>, rtc::CallError&gt;;
+}
+
+<span class="c">/// Provided by the person controlling the machine, so that the machine can call back.
+///
+/// In Remoc there is no fixed client or server role. Both sides can provide objects.
+</span><span class="a">#[rtc::remote]</span>
+<span class="k">pub</span> <span class="k">trait</span> Operator {
+    <span class="c">/// Asks the operator a question.
+</span>    <span class="k">async</span> <span class="k">fn</span> <span class="f">confirm</span>(&amp;<span class="k">self</span>, question: <span class="t">String</span>) -&gt; <span class="t">Result</span>&lt;<span class="t">bool</span>, rtc::CallError&gt;;
+}</code></pre>
+                </figure>
+
+                <p>
+                    The machine accepts a connection and sends a client for its object to the
+                    operator:
+                </p>
+
+                <figure class="code-single">
+                    <figcaption>Machine</figcaption>
+                    <pre><code><span class="c">// Accept the stream opened by the operator. One stream is sufficient, since
+// Remoc transfers all calls and channels over it.
+</span><span class="k">let</span> <span class="t">Ok</span>((iroh_tx, iroh_rx)) = connection.accept_bi().<span class="k">await</span> <span class="k">else</span> { <span class="k">return</span> };
+
+<span class="c">// --- Remoc: provide our object ---
+</span>
+<span class="c">// The server executes the calls that are made using the client.
+// Current limitations of the Rust compiler require that we explicitly
+// specify the codec.
+</span><span class="k">let</span> (server, client) = MachineServerShared::&lt;_, codec::<span class="t">Default</span>&gt;::new(machine);
+
+<span class="c">// Run Remoc over the stream and send the client to the operator.
+// This would look the same for a TCP connection or a Unix socket.
+</span><span class="k">let</span> connect = remoc::Connect::io(remoc::Cfg::default(), iroh_rx, iroh_tx);
+<span class="k">if</span> connect.provide(client).<span class="k">await</span>.is_ok() {
+    <span class="c">// Process calls until the operator disconnects.
+</span>    <span class="k">let</span> _ = server.serve().<span class="k">await</span>;
+}</code></pre>
+                </figure>
+
+                <p>
+                    The operator only needs to know the endpoint id of the machine, which is its
+                    public key:
+                </p>
+
+                <figure class="code-single">
+                    <figcaption>Operator</figcaption>
+                    <pre><code><span class="c">// --- iroh: connect to the machine ---
+</span>
+<span class="c">// Keep the endpoint, since dropping it aborts the connection.
+</span><span class="k">let</span> endpoint = Endpoint::bind(presets::N0).<span class="k">await</span>?;
+
+<span class="c">// The endpoint id is all we need to know. iroh looks up how to reach the machine and
+// verifies that we are really talking to the owner of this key.
+</span><span class="k">let</span> connection = endpoint.connect(machine_id, ALPN).<span class="k">await</span>?;
+<span class="k">let</span> (iroh_tx, iroh_rx) = connection.open_bi().<span class="k">await</span>?;
+
+<span class="c">// --- Remoc: use the object of the machine ---
+</span>
+<span class="c">// Run Remoc over the stream and receive the client sent by the machine.
+</span><span class="k">let</span> machine: <span class="t">MachineClient</span> =
+    remoc::Connect::io(remoc::Cfg::default(), iroh_rx, iroh_tx).consume().<span class="k">await</span>?;
+
+<span class="c">// A remote call. It looks like calling a method on a local object.
+</span><span class="m">println!</span>(<span class="s">"The machine is running {}"</span>, machine.os().<span class="k">await</span>?);
+
+<span class="c">// A call that returns a channel. The machine sends a new value every second, and we
+// just receive them. There is no need to ask for each one.
+</span><span class="k">let</span> <span class="k">mut</span> uptime = machine.uptime().<span class="k">await</span>?;
+<span class="k">for</span> _ <span class="k">in</span> <span class="n">0</span>..<span class="n">3</span> {
+    <span class="k">if</span> <span class="k">let</span> <span class="t">Some</span>(uptime) = uptime.recv().<span class="k">await</span>? {
+        <span class="m">println!</span>(<span class="s">"It has been up for {} s"</span>, uptime.as_secs());
+    }
+}
+
+<span class="c">// Receiving further values is not necessary. Dropping the channel tells the machine
+// to stop sending, while the connection and all other channels remain usable.
+</span><span class="t">drop</span>(uptime);
+
+<span class="c">// A call that lets the machine call us back. For that we serve an object of our own and
+// pass its client as an argument.
+</span><span class="k">let</span> (server, operator) = OperatorServerShared::new(Arc::new(OperatorObj));
+tokio::spawn(server.serve());
+<span class="m">println!</span>(<span class="s">"Restarted: {}"</span>, machine.restart(operator).<span class="k">await</span>?);</code></pre>
+                </figure>
+
+                <p>
+                    To try it, start the machine and run the command it prints on any other
+                    computer:
+                </p>
+                <pre class="cmd"><code>git clone {{ site.repo }}
+cd remoc/examples/iroh
+cargo run</code></pre>
+                <p class="section-foot">
+                    <a href="#program">Read the complete source &rarr;</a>
+                </p>
+            </div>
+        </section>
+
+        <section class="section">
+            <div class="wrap narrow">
+                <h2>Try it in your browser</h2>
+                <p>
+                    The <a href="/examples/whiteboard.html">whiteboard example</a> uses the same
+                    building blocks between web browsers. One browser tab serves the whiteboard, and
+                    you can join it by scanning a code with your phone. There is no application
+                    server.
+                </p>
+                <p class="section-foot">
+                    <a class="button" href="/examples/whiteboard.html">Open the whiteboard &rarr;</a>
+                </p>
+            </div>
+        </section>
+
+        <section class="section alt">
+            <div class="wrap narrow">
+                <h2 id="irpc">Remoc or irpc?</h2>
+                <p>
+                    <a href="https://docs.rs/irpc">irpc</a> is the RPC library made by the developers of iroh.
+                    It is small on purpose and close to QUIC. The protocol is an enum of
+                    requests, and each request can have one channel for responses and one for
+                    updates. Both libraries connect Rust programs only.
+                </p>
+                <h3>Use irpc if</h3>
+                <ul>
+                    <li>your protocol consists of requests with a single or streamed response,</li>
+                    <li>you want each request to have its own QUIC stream, so that a lost packet
+                        delays only the request it belongs to,</li>
+                    <li>you want to tune these streams, for example by setting their priority.</li>
+                </ul>
+                <h3>Use Remoc if</h3>
+                <ul>
+                    <li>you want your interface to be a trait with async methods,</li>
+                    <li>channels, callbacks or remote objects should be part of your messages, in any
+                        number and at any depth,</li>
+                    <li>the peers may run different versions of your program. Remoc uses the
+                        <a href="/postbag/">Postbag</a> codec, which allows for adding and removing
+                        fields, while irpc leaves versioning to you,</li>
+                    <li>the same interface should also be available over other transports, such as
+                        TCP, a WebSocket or a Unix socket.</li>
+                </ul>
+                <p>
+                    Remoc transfers all its channels over a single QUIC stream. They have independent
+                    flow control, so a slow receiver does not block the others. However, a lost packet
+                    delays all of them until it has been retransmitted.
+                </p>
+            </div>
+        </section>
+
+        <section class="section">
+            <div class="wrap narrow">
+                <h2>Good to know</h2>
+                <ul>
+                    <li><strong>Keep the endpoint.</strong> Dropping the iroh endpoint aborts all of
+                        its connections. Create it once and keep it for as long as your program
+                        uses the network.</li>
+                    <li><strong>Check who is calling.</strong> Anyone who knows the endpoint id can connect.
+                        iroh verifies the public key of the peer, which you get from
+                        <code>connection.remote_id()</code>. Compare it with a list of known peers
+                        before you provide your object.</li>
+                    <li><strong>Store the secret key.</strong> Otherwise the machine gets a new
+                        endpoint id every time it is started.</li>
+                    <li><strong>Use your own relay servers in production.</strong> The public ones are
+                        intended for development and testing.</li>
+                </ul>
+            </div>
+        </section>
+
+        <section class="section alt">
+            <div class="wrap">
+                <h2 id="program">Complete program</h2>
+                <p class="section-lead">
+                    Machine and operator are the same program. It becomes the operator if you
+                    specify an endpoint id.
+                </p>
+
+                {% include example-iroh.html %}
+
+                <p class="section-foot">
+                    <a class="button icon-link" href="{{ site.repo }}/tree/master/examples/iroh"><span
+                            class="icon github" aria-hidden="true"></span>Browse it on GitHub</a>
+                </p>
+            </div>
+        </section>
+
+        {% include faq.html %}
+
+        <section class="section alt">
+            <div class="wrap narrow">
+                <h2>Related pages</h2>
+                <p>
+                    <a href="/server-push.html">Server push and callbacks</a> explains how a peer can
+                    call back over an existing connection, and
+                    <a href="/remote-channels.html">channels between processes</a> describes the
+                    channels in detail. See the <a href="/comparison.html">comparison</a> for how Remoc
+                    differs from tarpc, gRPC and Cap'n Proto.
+                </p>
+            </div>
+        </section>
+    </main>

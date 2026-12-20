@@ -62,6 +62,7 @@ examples:
   - { id: rtc, name: Remote trait calls, url: /examples/rtc.html }
   - { id: tracing, name: Distributed tracing, url: /examples/tracing.html }
   - { id: rtc-web, name: Web browser, url: /examples/rtc-web.html }
+  - { id: whiteboard, name: Peer-to-peer whiteboard, url: /examples/whiteboard.html }
   - { id: daemon, name: Local daemon, url: /examples/daemon.html }
   - { id: pipelining, name: RPC pipelining, url: /examples/pipelining.html }
 

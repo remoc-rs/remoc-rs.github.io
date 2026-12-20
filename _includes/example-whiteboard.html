@@ -1,0 +1,771 @@
+<!-- generated from remoc 71327b9 by _tools/render_examples.py -->
+<section class="example-crate">
+    <h3>remoc-whiteboard-example</h3>
+    <p class="example-crate-role">A whiteboard that is served by one browser and shared with others.</p>
+    <article class="example-file" id="Cargo-toml">
+        <h4><code>Cargo.toml</code></h4>
+        <p>Its dependencies.</p>
+        <pre><code><span class="t">[package]</span>
+name = <span class="s">"remoc-whiteboard-example"</span>
+version = <span class="s">"0.0.0"</span>
+edition = <span class="s">"2024"</span>
+publish = <span class="t">false</span>
+
+<span class="t">[lib]</span>
+crate-type = [<span class="s">"cdylib"</span>, <span class="s">"rlib"</span>]
+
+<span class="t">[dependencies]</span>
+remoc = { version = <span class="s">"0.20"</span>, features = [<span class="s">"js"</span>] }
+
+serde = { version = <span class="s">"1"</span>, features = [<span class="s">"derive"</span>] }
+tokio = { version = <span class="s">"1"</span>, features = [<span class="s">"macros"</span>, <span class="s">"sync"</span>] }
+wokio = { version = <span class="s">"0.1"</span>, features = [<span class="s">"web"</span>] }
+
+<span class="t">[target.</span><span class="s">'cfg(target_family = "wasm")'</span><span class="t">.dependencies]</span>
+iroh = { version = <span class="s">"1"</span>, default-features = <span class="t">false</span>, features = [<span class="s">"tls-ring"</span>] }
+js-sys = <span class="s">"0.3"</span>
+qrcodegen = <span class="s">"1"</span>
+wasm-bindgen = <span class="s">"0.2"</span>
+wasm-bindgen-futures = <span class="s">"0.4"</span>
+
+<span class="t">[target.</span><span class="s">'cfg(not(target_family = "wasm"))'</span><span class="t">.dev-dependencies]</span>
+tokio = { version = <span class="s">"1"</span>, features = [<span class="s">"io-util"</span>, <span class="s">"macros"</span>, <span class="s">"rt-multi-thread"</span>, <span class="s">"time"</span>] }
+
+<span class="t">[profile.release]</span>
+opt-level = <span class="s">"z"</span>
+lto = <span class="t">true</span>
+codegen-units = 1
+panic = <span class="s">"abort"</span></code></pre>
+    </article>
+    <article class="example-file" id="src-lib-rs">
+        <h4><code>src/lib.rs</code></h4>
+        <p>Defines and implements the traits of the whiteboard and its participants.</p>
+        <pre><code><span class="c">//! A whiteboard that is served by one browser and shared with others.
+//!
+//! The whiteboard has no server. The browser tab that starts it keeps its state, and other
+//! browsers connect to this tab. Two libraries make this possible:
+//!
+//! * **iroh** connects the browsers. Each of them is identified by a public key, which is
+//!   part of the link used for joining. This happens in `web.rs`.
+//! * **Remoc** lets the browsers call each other and exchange channels over this
+//!   connection. This happens here.
+//!
+//! This file contains the interface of the whiteboard and its implementation. It does not
+//! know how the browsers are connected, so it works over any other transport as well. The
+//! test uses a connection in memory for example.
+//!
+//! The interesting part is joining the whiteboard, see [`Board::join`]. A single call
+//! exchanges everything the participant and the board need for working together:
+//! two channels, two collections that are kept up to date and a client for calling back.
+</span>
+<span class="k">use</span> remoc::{
+    prelude::*,
+    robs::{
+        hash_map::{HashMapEvent, HashMapSubscription, ObservableHashMap},
+        vec::{ObservableVec, VecEvent, VecSubscription},
+    },
+};
+<span class="k">use</span> serde::{Deserialize, Serialize};
+<span class="k">use</span> std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+<span class="k">use</span> tokio::sync::mpsc::UnboundedSender;
+
+<span class="a">#[cfg(target_family = </span><span class="s">"wasm"</span><span class="a">)]</span>
+<span class="k">mod</span> web;
+
+<span class="c">/// Maximum number of participants. Each of them has its own color.
+</span><span class="k">pub</span> <span class="k">const</span> MAX_PARTICIPANTS: <span class="t">u8</span> = <span class="n">8</span>;
+
+<span class="c">/// Time after which the board is closed.
+///
+/// The browsers use relay servers that are shared with others, so a forgotten browser tab
+/// should not keep its connection forever.
+</span><span class="k">pub</span> <span class="k">const</span> MAX_DURATION: <span class="t">Duration</span> = Duration::from_secs(<span class="n">60</span> * <span class="n">60</span>);
+
+<span class="c">/// Maximum number of lines on the board.
+</span><span class="k">const</span> MAX_LINES: <span class="t">usize</span> = <span class="n">50_000</span>;
+
+<span class="c">/// Number of changes a participant may lag behind before it is disconnected.
+///
+/// This limits the memory required for a participant with a slow connection.
+</span><span class="k">const</span> MAX_LAG: <span class="t">usize</span> = <span class="n">4096</span>;
+
+<span class="c">// The following types are exchanged between the browsers. Remoc uses Serde, so deriving
+// `Serialize` and `Deserialize` is all that is necessary for sending them.
+</span>
+<span class="c">/// A position on the board, with both coordinates between zero and one.
+</span><span class="a">#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]</span>
+<span class="k">pub</span> <span class="k">struct</span> <span class="t">Point</span> {
+    <span class="k">pub</span> x: <span class="t">f32</span>,
+    <span class="k">pub</span> y: <span class="t">f32</span>,
+}
+
+<span class="k">impl</span> Point {
+    <span class="c">/// Checks data received from others, since anyone having the link can connect.
+</span>    <span class="k">fn</span> <span class="f">is_valid</span>(&amp;<span class="k">self</span>) -&gt; <span class="t">bool</span> {
+        (<span class="n">0.</span> ..=<span class="n">1.</span>).contains(&amp;<span class="k">self</span>.x) &amp;&amp; (<span class="n">0.</span> ..=<span class="n">1.</span>).contains(&amp;<span class="k">self</span>.y)
+    }
+}
+
+<span class="c">/// A line drawn by the participant with the specified color.
+</span><span class="a">#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]</span>
+<span class="k">pub</span> <span class="k">struct</span> <span class="t">Line</span> {
+    <span class="k">pub</span> color: <span class="t">u8</span>,
+    <span class="k">pub</span> from: <span class="t">Point</span>,
+    <span class="k">pub</span> to: <span class="t">Point</span>,
+}
+
+<span class="c">/// What a participant hands over when joining.
+///
+/// Remoc allows for channels and clients inside your own types. They are connected to
+/// their counterpart when the value arrives at the other browser.
+</span><span class="a">#[derive(Debug, Serialize, Deserialize)]</span>
+<span class="k">pub</span> <span class="k">struct</span> <span class="t">Participant</span> {
+    <span class="c">/// The current position of its cursor.
+</span>    <span class="c">///
+</span>    <span class="c">/// A watch channel always provides the latest value. If the connection is slow,
+</span>    <span class="c">/// outdated positions are skipped instead of being queued.
+</span>    <span class="k">pub</span> cursor: <span class="t">rch</span>::watch::Receiver&lt;<span class="t">Option</span>&lt;Point&gt;&gt;,
+    <span class="c">/// Lets the board call the participant.
+</span>    <span class="c">///
+</span>    <span class="c">/// The client is generated from the [`Page`] trait. The call uses the connection that
+</span>    <span class="c">/// was established by the participant.
+</span>    <span class="k">pub</span> page: <span class="t">PageClient</span>,
+}
+
+<span class="c">/// What a participant gets back.
+</span><span class="a">#[derive(Debug, Serialize, Deserialize)]</span>
+<span class="k">pub</span> <span class="k">struct</span> <span class="t">Joined</span> {
+    <span class="c">/// The color assigned to the participant.
+</span>    <span class="k">pub</span> color: <span class="t">u8</span>,
+    <span class="c">/// Draws a line between two points.
+</span>    <span class="c">///
+</span>    <span class="c">/// In contrast to the cursor no line may be lost, so this is an mpsc channel. It
+</span>    <span class="c">/// delivers all values in order and makes the sender wait if the receiver is too slow.
+</span>    <span class="k">pub</span> pen: <span class="t">rch</span>::mpsc::Sender&lt;(Point, Point)&gt;,
+    <span class="c">/// All existing lines, followed by each new one.
+</span>    <span class="c">///
+</span>    <span class="c">/// This is a subscription to an observable vector. Remoc first transfers its contents
+</span>    <span class="c">/// and then every change. Thus, someone joining late sees the same board as everyone
+</span>    <span class="c">/// else, and we do not need to write any code for synchronization.
+</span>    <span class="k">pub</span> lines: <span class="t">VecSubscription</span>&lt;Line&gt;,
+    <span class="c">/// The cursor of every participant.
+</span>    <span class="c">///
+</span>    <span class="c">/// This works the same for a hash map. A removed entry means that the cursor is gone.
+</span>    <span class="k">pub</span> cursors: <span class="t">HashMapSubscription</span>&lt;<span class="t">u8</span>, Point&gt;,
+}
+
+<span class="c">/// Joining the board failed.
+///
+/// Methods can use their own error types. A remote call can also fail because the connection
+/// was lost, so the error must be convertible from [`rtc::CallError`].
+</span><span class="a">#[derive(Debug, Serialize, Deserialize)]</span>
+<span class="k">pub</span> <span class="k">enum</span> <span class="t">JoinError</span> {
+    <span class="c">/// There are too many participants.
+</span>    Full,
+    <span class="c">/// The remote call failed.
+</span>    Call(rtc::CallError),
+}
+
+<span class="k">impl</span> <span class="t">From</span>&lt;rtc::CallError&gt; <span class="k">for</span> JoinError {
+    <span class="k">fn</span> <span class="f">from</span>(err: <span class="t">rtc</span>::CallError) -&gt; <span class="t">Self</span> {
+        <span class="k">Self</span>::Call(err)
+    }
+}
+
+<span class="c">/// The whiteboard, provided by the browser that started it.
+///
+/// The attribute makes this trait callable from other browsers. It generates `BoardClient`,
+/// which has the same methods and can be sent to them, and `BoardServerShared`, which
+/// executes their calls on our object. No separate description of the protocol is needed.
+</span><span class="a">#[rtc::remote]</span>
+<span class="k">pub</span> <span class="k">trait</span> Board {
+    <span class="c">/// Joins the board.
+</span>    <span class="c">///
+</span>    <span class="c">/// The channels that are exchanged here remain usable after this call has returned.
+</span>    <span class="k">async</span> <span class="k">fn</span> <span class="f">join</span>(&amp;<span class="k">self</span>, participant: <span class="t">Participant</span>) -&gt; <span class="t">Result</span>&lt;Joined, JoinError&gt;;
+
+    <span class="c">/// Waves at all participants.
+</span>    <span class="k">async</span> <span class="k">fn</span> <span class="f">wave</span>(&amp;<span class="k">self</span>, color: <span class="t">u8</span>) -&gt; <span class="t">Result</span>&lt;(), rtc::CallError&gt;;
+
+    <span class="c">/// Removes all lines.
+</span>    <span class="k">async</span> <span class="k">fn</span> <span class="f">clear</span>(&amp;<span class="k">self</span>) -&gt; <span class="t">Result</span>&lt;(), rtc::CallError&gt;;
+}
+
+<span class="c">/// The page of a participant, which is called by the board.
+///
+/// This is the opposite direction. The browser that has connected to the board provides
+/// this object, and the board calls it.
+</span><span class="a">#[rtc::remote]</span>
+<span class="k">pub</span> <span class="k">trait</span> Page {
+    <span class="c">/// Someone waved.
+</span>    <span class="k">async</span> <span class="k">fn</span> <span class="f">waved</span>(&amp;<span class="k">self</span>, color: <span class="t">u8</span>) -&gt; <span class="t">Result</span>&lt;(), rtc::CallError&gt;;
+
+    <span class="c">/// The board is being closed, since it has reached its maximum duration.
+</span>    <span class="k">async</span> <span class="k">fn</span> <span class="f">expired</span>(&amp;<span class="k">self</span>) -&gt; <span class="t">Result</span>&lt;(), rtc::CallError&gt;;
+}
+
+<span class="c">/// Something that should be shown to the user.
+///
+/// These events stay within the browser. They are passed to the user interface, which is
+/// written in JavaScript.
+</span><span class="a">#[derive(Debug, Clone, PartialEq)]</span>
+<span class="k">pub</span> <span class="k">enum</span> <span class="t">Event</span> {
+    Line(Line),
+    Clear,
+    Cursor {
+        color: <span class="t">u8</span>,
+        position: <span class="t">Option</span>&lt;Point&gt;,
+    },
+    Waved {
+        color: <span class="t">u8</span>,
+    },
+    <span class="c">/// A remote call was received or made. This is only used for showing them on the page.
+</span>    Call {
+        received: <span class="t">bool</span>,
+        call: <span class="t">String</span>,
+    },
+    Expired,
+    Disconnected,
+}
+
+<span class="c">/// The whiteboard. It exists only in the browser that has started it.
+</span><span class="k">pub</span> <span class="k">struct</span> <span class="t">BoardObj</span> {
+    state: <span class="t">Arc</span>&lt;Mutex&lt;State&gt;&gt;,
+    events: <span class="t">UnboundedSender</span>&lt;Event&gt;,
+}
+
+<span class="c">/// The state of the whiteboard.
+</span><span class="a">#[derive(Default)]</span>
+<span class="k">struct</span> <span class="t">State</span> {
+    <span class="c">// The observable collections are used like those from the standard library.
+</span>    <span class="c">// In addition they inform all subscribers, here the participants, about each change.
+</span>    lines: <span class="t">ObservableVec</span>&lt;Line&gt;,
+    cursors: <span class="t">ObservableHashMap</span>&lt;<span class="t">u8</span>, Point&gt;,
+    <span class="c">// Used for calling the participants.
+</span>    pages: <span class="t">BTreeMap</span>&lt;<span class="t">u8</span>, PageClient&gt;,
+}
+
+<span class="k">impl</span> BoardObj {
+    <span class="c">/// Creates an empty whiteboard.
+</span>    <span class="k">pub</span> <span class="k">fn</span> <span class="f">new</span>(events: <span class="t">UnboundedSender</span>&lt;Event&gt;) -&gt; <span class="t">Self</span> {
+        <span class="k">Self</span> { state: <span class="t">Default</span>::default(), events }
+    }
+
+    <span class="c">/// Tells all participants that the board is being closed.
+</span>    <span class="k">pub</span> <span class="k">fn</span> <span class="f">expire</span>(&amp;<span class="k">self</span>) {
+        <span class="k">let</span> pages = std::mem::take(&amp;<span class="k">mut</span> <span class="k">self</span>.state.lock().unwrap().pages);
+        <span class="k">for</span> page <span class="k">in</span> pages.into_values() {
+            <span class="k">self</span>.call(<span class="k">false</span>, <span class="s">"page.expired()"</span>);
+            wokio::spawn(<span class="k">async</span> <span class="k">move</span> { page.expired().<span class="k">await</span> });
+        }
+    }
+
+    <span class="c">/// Shows a remote call on the page.
+</span>    <span class="k">fn</span> <span class="f">call</span>(&amp;<span class="k">self</span>, received: <span class="t">bool</span>, call: <span class="t">impl</span> <span class="t">Into</span>&lt;<span class="t">String</span>&gt;) {
+        <span class="k">let</span> _ = <span class="k">self</span>.events.send(Event::Call { received, call: <span class="t">call</span>.into() });
+    }
+}
+
+<span class="c">// The implementation of the trait is ordinary Rust code. It is the same for calls from
+// other browsers and for calls from our own.
+</span><span class="k">impl</span> Board <span class="k">for</span> BoardObj {
+    <span class="k">async</span> <span class="k">fn</span> <span class="f">join</span>(&amp;<span class="k">self</span>, participant: <span class="t">Participant</span>) -&gt; <span class="t">Result</span>&lt;Joined, JoinError&gt; {
+        <span class="k">self</span>.call(<span class="k">true</span>, <span class="s">"board.join()"</span>);
+        <span class="k">let</span> Participant { <span class="k">mut</span> cursor, page } = participant;
+
+        <span class="c">// We keep the receiver and give the sender to the participant. Creating a channel is
+</span>        <span class="c">// cheap, since it does not require a connection of its own.
+</span>        <span class="k">let</span> (pen, <span class="k">mut</span> pen_rx) = rch::mpsc::channel::&lt;(Point, Point), _&gt;();
+
+        <span class="k">let</span> joined = {
+            <span class="k">let</span> <span class="k">mut</span> state = <span class="k">self</span>.state.lock().unwrap();
+            <span class="k">let</span> color = (<span class="n">0</span>..MAX_PARTICIPANTS).find(|c| !state.pages.contains_key(c)).ok_or(JoinError::Full)?;
+            state.pages.insert(color, page);
+
+            <span class="c">// Everything in here is sent to the participant as the result of its call.
+</span>            Joined {
+                color,
+                pen,
+                lines: <span class="t">state</span>.lines.subscribe_incremental(MAX_LAG),
+                cursors: <span class="t">state</span>.cursors.subscribe_incremental(MAX_LAG),
+            }
+        };
+
+        <span class="c">// Receive from the channels of the participant until it disconnects.
+</span>        <span class="c">//
+</span>        <span class="c">// Wokio provides the API of Tokio within a web browser.
+</span>        <span class="k">let</span> state = <span class="k">self</span>.state.clone();
+        <span class="k">let</span> color = joined.color;
+        wokio::spawn(<span class="k">async</span> <span class="k">move</span> {
+            <span class="k">loop</span> {
+                tokio::select! {
+                    line = pen_rx.recv() =&gt; {
+                        <span class="k">let</span> <span class="t">Ok</span>(<span class="t">Some</span>((from, to))) = line <span class="k">else</span> { <span class="k">break</span> };
+                        <span class="k">let</span> <span class="k">mut</span> state = state.lock().unwrap();
+                        <span class="k">if</span> from.is_valid() &amp;&amp; to.is_valid() &amp;&amp; state.lines.len() &lt; MAX_LINES {
+                            <span class="c">// This also sends the line to all participants.
+</span>                            state.lines.push(Line { color, from, to });
+                        }
+                    }
+                    changed = cursor.changed() =&gt; {
+                        <span class="k">if</span> changed.is_err() { <span class="k">break</span> }
+                        <span class="k">let</span> <span class="t">Ok</span>(position) = cursor.borrow_and_update().map(|position| *position) <span class="k">else</span> { <span class="k">break</span> };
+                        <span class="k">let</span> <span class="k">mut</span> state = state.lock().unwrap();
+                        <span class="k">match</span> position.filter(Point::is_valid) {
+                            <span class="t">Some</span>(position) =&gt; { state.cursors.insert(color, position); }
+                            <span class="t">None</span> =&gt; { state.cursors.remove(&amp;color); }
+                        }
+                    }
+                }
+            }
+
+            <span class="c">// The channels fail when the connection is lost, so a participant that closes its
+</span>            <span class="c">// browser is cleaned up here as well.
+</span>            <span class="k">let</span> <span class="k">mut</span> state = state.lock().unwrap();
+            state.cursors.remove(&amp;color);
+            state.pages.remove(&amp;color);
+        });
+
+        <span class="t">Ok</span>(joined)
+    }
+
+    <span class="k">async</span> <span class="k">fn</span> <span class="f">wave</span>(&amp;<span class="k">self</span>, color: <span class="t">u8</span>) -&gt; <span class="t">Result</span>&lt;(), rtc::CallError&gt; {
+        <span class="k">self</span>.call(<span class="k">true</span>, <span class="s">"board.wave()"</span>);
+
+        <span class="c">// Call every participant over the connection it has opened to us.
+</span>        <span class="c">//
+</span>        <span class="c">// The clients can be cloned and used from multiple tasks. Calling each participant
+</span>        <span class="c">// from its own task ensures that a slow one does not delay the others.
+</span>        <span class="k">let</span> pages: <span class="t">Vec</span>&lt;_&gt; = <span class="k">self</span>.state.lock().unwrap().pages.values().cloned().collect();
+        <span class="k">for</span> page <span class="k">in</span> pages {
+            <span class="k">self</span>.call(<span class="k">false</span>, <span class="s">"page.waved()"</span>);
+            wokio::spawn(<span class="k">async</span> <span class="k">move</span> { page.waved(color).<span class="k">await</span> });
+        }
+
+        <span class="t">Ok</span>(())
+    }
+
+    <span class="k">async</span> <span class="k">fn</span> <span class="f">clear</span>(&amp;<span class="k">self</span>) -&gt; <span class="t">Result</span>&lt;(), rtc::CallError&gt; {
+        <span class="k">self</span>.call(<span class="k">true</span>, <span class="s">"board.clear()"</span>);
+
+        <span class="c">// All participants are informed, since they have subscribed to the lines.
+</span>        <span class="k">self</span>.state.lock().unwrap().lines.clear();
+        <span class="t">Ok</span>(())
+    }
+}
+
+<span class="c">/// The page of a participant. It exists in every browser.
+</span><span class="k">struct</span> <span class="t">PageObj</span> {
+    events: <span class="t">UnboundedSender</span>&lt;Event&gt;,
+}
+
+<span class="k">impl</span> Page <span class="k">for</span> PageObj {
+    <span class="k">async</span> <span class="k">fn</span> <span class="f">waved</span>(&amp;<span class="k">self</span>, color: <span class="t">u8</span>) -&gt; <span class="t">Result</span>&lt;(), rtc::CallError&gt; {
+        <span class="k">let</span> _ = <span class="k">self</span>.events.send(Event::Call { received: <span class="t">true</span>, call: <span class="s">"page.waved()"</span>.to_string() });
+        <span class="k">let</span> _ = <span class="k">self</span>.events.send(Event::Waved { color });
+        <span class="t">Ok</span>(())
+    }
+
+    <span class="k">async</span> <span class="k">fn</span> <span class="f">expired</span>(&amp;<span class="k">self</span>) -&gt; <span class="t">Result</span>&lt;(), rtc::CallError&gt; {
+        <span class="k">let</span> _ = <span class="k">self</span>.events.send(Event::Call { received: <span class="t">true</span>, call: <span class="s">"page.expired()"</span>.to_string() });
+        <span class="k">let</span> _ = <span class="k">self</span>.events.send(Event::Expired);
+        <span class="t">Ok</span>(())
+    }
+}
+
+<span class="c">/// A whiteboard that has been joined.
+///
+/// The browser serving the whiteboard uses it in the same way as all others. Its calls and
+/// channels are local in this case, which makes no difference for the code.
+</span><span class="k">pub</span> <span class="k">struct</span> <span class="t">Session</span> {
+    board: <span class="t">BoardClient</span>,
+    color: <span class="t">u8</span>,
+    pen: <span class="t">rch</span>::mpsc::Sender&lt;(Point, Point)&gt;,
+    cursor: <span class="t">rch</span>::watch::Sender&lt;<span class="t">Option</span>&lt;Point&gt;&gt;,
+    events: <span class="t">UnboundedSender</span>&lt;Event&gt;,
+}
+
+<span class="k">impl</span> Session {
+    <span class="c">/// Joins a whiteboard.
+</span>    <span class="k">pub</span> <span class="k">async</span> <span class="k">fn</span> <span class="f">join</span>(board: <span class="t">BoardClient</span>, events: <span class="t">UnboundedSender</span>&lt;Event&gt;) -&gt; <span class="t">Result</span>&lt;<span class="k">Self</span>, JoinError&gt; {
+        <span class="c">// Create the object that the board should call. The server executes the calls made
+</span>        <span class="c">// using the client, which we pass to the board below.
+</span>        <span class="k">let</span> (server, page) = PageServerShared::new(Arc::new(PageObj { events: <span class="t">events</span>.clone() }));
+        wokio::spawn(<span class="k">async</span> <span class="k">move</span> {
+            <span class="k">let</span> _ = server.serve().<span class="k">await</span>;
+        });
+
+        <span class="c">// Keep the sender of the cursor position and pass the receiver to the board.
+</span>        <span class="k">let</span> (cursor, cursor_rx) = rch::watch::channel(<span class="t">None</span>);
+
+        <span class="k">let</span> _ = events.send(Event::Call { received: <span class="t">false</span>, call: <span class="s">"board.join()"</span>.to_string() });
+
+        <span class="c">// This single call connects us to the board.
+</span>        <span class="k">let</span> Joined { color, pen, <span class="k">mut</span> lines, <span class="k">mut</span> cursors } =
+            board.join(Participant { cursor: <span class="t">cursor_rx</span>, page }).<span class="k">await</span>?;
+
+        <span class="c">// Forward all changes of the board to the user interface.
+</span>        <span class="c">//
+</span>        <span class="c">// At first we receive the existing lines and cursors. Since they are delivered in the
+</span>        <span class="c">// same way as later changes, there is no need to treat them differently.
+</span>        <span class="k">let</span> tx = events.clone();
+        wokio::spawn(<span class="k">async</span> <span class="k">move</span> {
+            <span class="k">loop</span> {
+                <span class="k">let</span> event = tokio::select! {
+                    event = lines.recv() =&gt; <span class="k">match</span> event {
+                        <span class="t">Ok</span>(<span class="t">Some</span>(VecEvent::Push(line))) =&gt; Event::Line(line),
+                        <span class="t">Ok</span>(<span class="t">Some</span>(VecEvent::Clear)) =&gt; Event::Clear,
+                        <span class="t">Ok</span>(<span class="t">Some</span>(_)) =&gt; <span class="k">continue</span>,
+                        <span class="t">Ok</span>(<span class="t">None</span>) | <span class="t">Err</span>(_) =&gt; <span class="k">break</span>,
+                    },
+                    event = cursors.recv() =&gt; <span class="k">match</span> event {
+                        <span class="t">Ok</span>(<span class="t">Some</span>(HashMapEvent::Set(color, position))) =&gt;
+                            Event::Cursor { color, position: <span class="t">Some</span>(position) },
+                        <span class="t">Ok</span>(<span class="t">Some</span>(HashMapEvent::Remove(color))) =&gt; Event::Cursor { color, position: <span class="t">None</span> },
+                        <span class="t">Ok</span>(<span class="t">Some</span>(_)) =&gt; <span class="k">continue</span>,
+                        <span class="t">Ok</span>(<span class="t">None</span>) | <span class="t">Err</span>(_) =&gt; <span class="k">break</span>,
+                    },
+                };
+                <span class="k">if</span> tx.send(event).is_err() {
+                    <span class="k">return</span>;
+                }
+            }
+
+            <span class="c">// Receiving has failed, so the browser serving the whiteboard is gone.
+</span>            <span class="k">let</span> _ = tx.send(Event::Disconnected);
+        });
+
+        <span class="t">Ok</span>(<span class="k">Self</span> { board, color, pen, cursor, events })
+    }
+
+    <span class="c">/// The color assigned to this participant.
+</span>    <span class="k">pub</span> <span class="k">fn</span> <span class="f">color</span>(&amp;<span class="k">self</span>) -&gt; <span class="t">u8</span> {
+        <span class="k">self</span>.color
+    }
+
+    <span class="c">/// Draws a line.
+</span>    <span class="k">pub</span> <span class="k">async</span> <span class="k">fn</span> <span class="f">draw</span>(&amp;<span class="k">self</span>, from: <span class="t">Point</span>, to: <span class="t">Point</span>) {
+        <span class="c">// This is not a remote call. Sending into a channel does not wait for a reply from the
+</span>        <span class="c">// board, so drawing remains smooth if the connection has a high latency.
+</span>        <span class="k">let</span> _ = <span class="k">self</span>.pen.send((from, to)).<span class="k">await</span>;
+    }
+
+    <span class="c">/// Moves the cursor.
+</span>    <span class="k">pub</span> <span class="k">fn</span> <span class="f">move_cursor</span>(&amp;<span class="k">self</span>, position: <span class="t">Option</span>&lt;Point&gt;) {
+        <span class="k">let</span> _ = <span class="k">self</span>.cursor.send(position);
+    }
+
+    <span class="c">/// Waves at everyone.
+</span>    <span class="k">pub</span> <span class="k">async</span> <span class="k">fn</span> <span class="f">wave</span>(&amp;<span class="k">self</span>) -&gt; <span class="t">Result</span>&lt;(), rtc::CallError&gt; {
+        <span class="k">let</span> _ = <span class="k">self</span>.events.send(Event::Call { received: <span class="t">false</span>, call: <span class="s">"board.wave()"</span>.to_string() });
+        <span class="k">self</span>.board.wave(<span class="k">self</span>.color).<span class="k">await</span>
+    }
+
+    <span class="c">/// Removes all lines.
+</span>    <span class="k">pub</span> <span class="k">async</span> <span class="k">fn</span> <span class="f">clear</span>(&amp;<span class="k">self</span>) -&gt; <span class="t">Result</span>&lt;(), rtc::CallError&gt; {
+        <span class="k">let</span> _ = <span class="k">self</span>.events.send(Event::Call { received: <span class="t">false</span>, call: <span class="s">"board.clear()"</span>.to_string() });
+        <span class="k">self</span>.board.clear().<span class="k">await</span>
+    }
+}</code></pre>
+    </article>
+    <article class="example-file" id="src-web-rs">
+        <h4><code>src/web.rs</code></h4>
+        <p>Connects browsers using iroh and exposes the whiteboard to JavaScript with <code>wasm-bindgen</code>.</p>
+        <pre><code><span class="c">//! Connects browsers using iroh and exports the whiteboard to JavaScript.
+//!
+//! iroh establishes a connection to the owner of a public key. Every browser creates an
+//! endpoint with its own key, and the link for joining contains the key of the browser
+//! serving the whiteboard. A web page cannot accept connections from the network. For this
+//! reason the browsers stay connected to a relay server, which forwards the data between
+//! them. The data is encrypted from browser to browser, so the relay server cannot read it.
+//!
+//! Outside of web browsers iroh also establishes direct connections.
+//!
+//! What we get from iroh is a stream of bytes. It is passed to [`remoc::Connect::io`], and
+//! from there on we only deal with the objects and channels from `lib.rs`.
+</span>
+<span class="k">use</span> iroh::{
+    Endpoint, EndpointAddr, RelayMode, RelayUrl,
+    endpoint::{Connection, presets},
+};
+<span class="k">use</span> remoc::{codec, prelude::*};
+<span class="k">use</span> std::{fmt, sync::Arc, time::Duration};
+<span class="k">use</span> tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+<span class="k">use</span> wasm_bindgen::prelude::*;
+<span class="k">use</span> wasm_bindgen_futures::spawn_local;
+
+<span class="k">use</span> <span class="k">crate</span>::{BoardClient, BoardObj, BoardServerShared, Event, JoinError, Line, MAX_DURATION, Point, Session};
+
+<span class="c">/// Identifies the protocol of this example to iroh.
+///
+/// Only connections that specify the same identifier are accepted.
+</span><span class="k">const</span> ALPN: <span class="k">&amp;</span>[<span class="t">u8</span>] = <span class="s">b"remoc-example/whiteboard/1"</span>;
+
+<span class="c">// The user interface, implemented in JavaScript. See `www/whiteboard.js`.
+</span><span class="a">#[wasm_bindgen]</span>
+<span class="k">extern</span> <span class="s">"C"</span> {
+    <span class="k">pub</span> <span class="k">type</span> <span class="t">Ui</span>;
+
+    <span class="a">#[wasm_bindgen(method)]</span>
+    <span class="k">fn</span> <span class="f">line</span>(this: <span class="k">&amp;</span><span class="t">Ui</span>, color: <span class="t">u8</span>, x0: <span class="t">f32</span>, y0: <span class="t">f32</span>, x1: <span class="t">f32</span>, y1: <span class="t">f32</span>);
+    <span class="a">#[wasm_bindgen(method)]</span>
+    <span class="k">fn</span> <span class="f">clear</span>(this: <span class="k">&amp;</span><span class="t">Ui</span>);
+    <span class="a">#[wasm_bindgen(method)]</span>
+    <span class="k">fn</span> <span class="f">cursor</span>(this: <span class="k">&amp;</span><span class="t">Ui</span>, color: <span class="t">u8</span>, x: <span class="t">Option</span>&lt;<span class="t">f32</span>&gt;, y: <span class="t">Option</span>&lt;<span class="t">f32</span>&gt;);
+    <span class="a">#[wasm_bindgen(method)]</span>
+    <span class="k">fn</span> <span class="f">waved</span>(this: <span class="k">&amp;</span><span class="t">Ui</span>, color: <span class="t">u8</span>);
+    <span class="a">#[wasm_bindgen(method)]</span>
+    <span class="k">fn</span> <span class="f">call</span>(this: <span class="k">&amp;</span><span class="t">Ui</span>, received: <span class="t">bool</span>, call: <span class="k">&amp;</span><span class="t">str</span>);
+    <span class="a">#[wasm_bindgen(method)]</span>
+    <span class="k">fn</span> <span class="f">expired</span>(this: <span class="k">&amp;</span><span class="t">Ui</span>);
+    <span class="a">#[wasm_bindgen(method)]</span>
+    <span class="k">fn</span> <span class="f">disconnected</span>(this: <span class="k">&amp;</span><span class="t">Ui</span>);
+}
+
+<span class="c">/// A whiteboard shown in this browser.
+</span><span class="a">#[wasm_bindgen]</span>
+<span class="k">pub</span> <span class="k">struct</span> <span class="t">Whiteboard</span> {
+    endpoint: <span class="t">Endpoint</span>,
+    session: <span class="t">Session</span>,
+    address: <span class="t">String</span>,
+}
+
+<span class="a">#[wasm_bindgen]</span>
+<span class="k">impl</span> Whiteboard {
+    <span class="c">/// Starts a new whiteboard, which is served by this browser.
+</span>    <span class="c">///
+</span>    <span class="c">/// The public relay servers of iroh are used unless `relay` is specified.
+</span>    <span class="k">pub</span> <span class="k">async</span> <span class="k">fn</span> <span class="f">host</span>(ui: <span class="t">Ui</span>, relay: <span class="t">Option</span>&lt;<span class="t">String</span>&gt;) -&gt; <span class="t">Result</span>&lt;Whiteboard, JsValue&gt; {
+        <span class="k">let</span> endpoint = bind(relay).<span class="k">await</span>?;
+
+        <span class="c">// Wait until other browsers can connect to us through the relay server.
+</span>        endpoint.online().<span class="k">await</span>;
+
+        <span class="c">// The address consists of our public key and the relay server we are connected to.
+</span>        <span class="c">// It is all that others need to know.
+</span>        <span class="k">let</span> addr = endpoint.addr();
+        <span class="k">let</span> relay = addr.relay_urls().next().ok_or(<span class="s">"no relay server is available"</span>)?;
+        <span class="k">let</span> address = <span class="m">format!</span>(<span class="s">"{}@{relay}"</span>, endpoint.id());
+
+        <span class="k">let</span> (events, events_rx) = unbounded_channel();
+
+        <span class="c">// The whiteboard lives in this browser. Serve it to everyone who connects to us.
+</span>        <span class="k">let</span> board = Arc::new(BoardObj::new(events.clone()));
+        spawn_local(accept(endpoint.clone(), board.clone()));
+        spawn_local(limit_duration(endpoint.clone(), board.clone()));
+
+        <span class="c">// Join our own board, in the same way as everyone else. A client also works without
+</span>        <span class="c">// a connection, so no special code is needed for the local user.
+</span>        <span class="k">let</span> client = serve(board);
+        <span class="k">Self</span>::join_board(endpoint, client, address, ui, events, events_rx).<span class="k">await</span>
+    }
+
+    <span class="c">/// Joins the whiteboard with the specified address.
+</span>    <span class="k">pub</span> <span class="k">async</span> <span class="k">fn</span> <span class="f">join</span>(ui: <span class="t">Ui</span>, address: <span class="t">String</span>, relay: <span class="t">Option</span>&lt;<span class="t">String</span>&gt;) -&gt; <span class="t">Result</span>&lt;Whiteboard, JsValue&gt; {
+        <span class="k">let</span> (id, relay_url) = address.split_once(<span class="s">'@'</span>).ok_or(<span class="s">"the link is incomplete"</span>)?;
+        <span class="k">let</span> addr = EndpointAddr::new(id.parse().map_err(js_error)?)
+            .with_relay_url(relay_url.parse::&lt;RelayUrl&gt;().map_err(js_error)?);
+
+        <span class="k">let</span> endpoint = bind(relay).<span class="k">await</span>?;
+
+        <span class="c">// iroh verifies that we are really connected to the owner of the public key.
+</span>        <span class="c">// Then we open a stream, which is all that Remoc needs.
+</span>        <span class="k">let</span> connection = endpoint.connect(addr, ALPN).<span class="k">await</span>.map_err(js_error)?;
+        <span class="k">let</span> (iroh_tx, iroh_rx) = connection.open_bi().<span class="k">await</span>.map_err(js_error)?;
+
+        <span class="c">// Run Remoc over the stream and receive the client for the board of the other browser.
+</span>        <span class="c">// From now on we can call the board as if it were a local object.
+</span>        <span class="k">let</span> client: <span class="t">BoardClient</span> =
+            remoc::Connect::io(remoc::Cfg::default(), iroh_rx, iroh_tx).consume().<span class="k">await</span>.map_err(js_error)?;
+
+        <span class="k">let</span> (events, events_rx) = unbounded_channel();
+        <span class="k">Self</span>::join_board(endpoint, client, address, ui, events, events_rx).<span class="k">await</span>
+    }
+
+    <span class="k">async</span> <span class="k">fn</span> <span class="f">join_board</span>(
+        endpoint: <span class="t">Endpoint</span>, client: <span class="t">BoardClient</span>, address: <span class="t">String</span>, ui: <span class="t">Ui</span>, events: <span class="t">UnboundedSender</span>&lt;Event&gt;,
+        events_rx: <span class="t">UnboundedReceiver</span>&lt;Event&gt;,
+    ) -&gt; <span class="t">Result</span>&lt;Whiteboard, JsValue&gt; {
+        <span class="k">let</span> session = Session::join(client, events).<span class="k">await</span>.map_err(|err| <span class="k">match</span> err {
+            JoinError::Full =&gt; JsValue::from(<span class="s">"this whiteboard is full"</span>),
+            JoinError::Call(err) =&gt; js_error(err),
+        })?;
+        spawn_local(show(ui, events_rx));
+        <span class="t">Ok</span>(<span class="k">Self</span> { endpoint, session, address })
+    }
+
+    <span class="c">/// The address others need for joining.
+</span>    <span class="a">#[wasm_bindgen(getter)]</span>
+    <span class="k">pub</span> <span class="k">fn</span> <span class="f">address</span>(&amp;<span class="k">self</span>) -&gt; <span class="t">String</span> {
+        <span class="k">self</span>.address.clone()
+    }
+
+    <span class="c">/// The color assigned to this browser.
+</span>    <span class="a">#[wasm_bindgen(getter)]</span>
+    <span class="k">pub</span> <span class="k">fn</span> <span class="f">color</span>(&amp;<span class="k">self</span>) -&gt; <span class="t">u8</span> {
+        <span class="k">self</span>.session.color()
+    }
+
+    <span class="c">/// Draws a line.
+</span>    <span class="k">pub</span> <span class="k">async</span> <span class="k">fn</span> <span class="f">draw</span>(&amp;<span class="k">self</span>, x0: <span class="t">f32</span>, y0: <span class="t">f32</span>, x1: <span class="t">f32</span>, y1: <span class="t">f32</span>) {
+        <span class="k">self</span>.session.draw(Point { x: <span class="t">x0</span>, y: <span class="t">y0</span> }, Point { x: <span class="t">x1</span>, y: <span class="t">y1</span> }).<span class="k">await</span>;
+    }
+
+    <span class="c">/// Moves the cursor.
+</span>    <span class="a">#[wasm_bindgen(js_name = moveCursor)]</span>
+    <span class="k">pub</span> <span class="k">fn</span> <span class="f">move_cursor</span>(&amp;<span class="k">self</span>, x: <span class="t">f32</span>, y: <span class="t">f32</span>) {
+        <span class="k">self</span>.session.move_cursor(<span class="t">Some</span>(Point { x, y }));
+    }
+
+    <span class="c">/// Hides the cursor.
+</span>    <span class="a">#[wasm_bindgen(js_name = hideCursor)]</span>
+    <span class="k">pub</span> <span class="k">fn</span> <span class="f">hide_cursor</span>(&amp;<span class="k">self</span>) {
+        <span class="k">self</span>.session.move_cursor(<span class="t">None</span>);
+    }
+
+    <span class="c">/// Waves at everyone.
+</span>    <span class="k">pub</span> <span class="k">async</span> <span class="k">fn</span> <span class="f">wave</span>(&amp;<span class="k">self</span>) -&gt; <span class="t">Result</span>&lt;(), JsValue&gt; {
+        <span class="k">self</span>.session.wave().<span class="k">await</span>.map_err(js_error)
+    }
+
+    <span class="c">/// Removes all lines.
+</span>    <span class="k">pub</span> <span class="k">async</span> <span class="k">fn</span> <span class="f">clear</span>(&amp;<span class="k">self</span>) -&gt; <span class="t">Result</span>&lt;(), JsValue&gt; {
+        <span class="k">self</span>.session.clear().<span class="k">await</span>.map_err(js_error)
+    }
+
+    <span class="c">/// Closes all connections.
+</span>    <span class="k">pub</span> <span class="k">async</span> <span class="k">fn</span> <span class="f">close</span>(&amp;<span class="k">self</span>) {
+        <span class="k">self</span>.endpoint.close().<span class="k">await</span>;
+    }
+}
+
+<span class="c">/// Renders the text as a QR code and returns it as the path of an SVG image.
+///
+/// The first element is the size of the image and the second element is the path.
+</span><span class="a">#[wasm_bindgen(js_name = qrCode)]</span>
+<span class="k">pub</span> <span class="k">fn</span> <span class="f">qr_code</span>(text: <span class="k">&amp;</span><span class="t">str</span>) -&gt; <span class="t">Result</span>&lt;js_sys::Array, JsValue&gt; {
+    <span class="k">let</span> code = qrcodegen::QrCode::encode_text(text, qrcodegen::QrCodeEcc::Low).map_err(js_error)?;
+    <span class="k">let</span> <span class="k">mut</span> path = <span class="t">String</span>::new();
+    <span class="k">for</span> y <span class="k">in</span> <span class="n">0</span>..code.size() {
+        <span class="k">for</span> x <span class="k">in</span> <span class="n">0</span>..code.size() {
+            <span class="k">if</span> code.get_module(x, y) {
+                path.push_str(&amp;<span class="m">format!</span>(<span class="s">"M{x} {y}h1v1h-1z"</span>));
+            }
+        }
+    }
+    <span class="t">Ok</span>([JsValue::from(code.size()), JsValue::from(path)].into_iter().collect())
+}
+
+<span class="c">/// Creates the iroh endpoint of this browser.
+///
+/// A new key is generated each time, so a link becomes invalid when the page is closed.
+</span><span class="k">async</span> <span class="k">fn</span> <span class="f">bind</span>(relay: <span class="t">Option</span>&lt;<span class="t">String</span>&gt;) -&gt; <span class="t">Result</span>&lt;Endpoint, JsValue&gt; {
+    <span class="k">let</span> builder = <span class="k">match</span> relay {
+        <span class="t">Some</span>(relay) =&gt; {
+            <span class="k">let</span> relay = relay.parse::&lt;RelayUrl&gt;().map_err(js_error)?;
+            Endpoint::builder(presets::Minimal).relay_mode(RelayMode::custom([relay]))
+        }
+        <span class="c">// Use the relay servers operated by the developers of iroh.
+</span>        <span class="t">None</span> =&gt; Endpoint::builder(presets::N0),
+    };
+    builder.alpns(<span class="m">vec!</span>[ALPN.to_vec()]).bind().<span class="k">await</span>.map_err(js_error)
+}
+
+<span class="c">/// Accepts connections from other browsers.
+</span><span class="k">async</span> <span class="k">fn</span> <span class="f">accept</span>(endpoint: <span class="t">Endpoint</span>, board: <span class="t">Arc</span>&lt;BoardObj&gt;) {
+    <span class="k">while</span> <span class="k">let</span> <span class="t">Some</span>(incoming) = endpoint.accept().<span class="k">await</span> {
+        <span class="c">// Each browser has its own connection, but all of them share the same board.
+</span>        <span class="k">let</span> board = board.clone();
+        spawn_local(<span class="k">async</span> <span class="k">move</span> {
+            <span class="k">let</span> <span class="t">Ok</span>(connection) = incoming.<span class="k">await</span> <span class="k">else</span> { <span class="k">return</span> };
+            <span class="k">let</span> _ = serve_connection(connection, board).<span class="k">await</span>;
+        });
+    }
+}
+
+<span class="c">/// Closes the board and all connections after the maximum duration.
+</span><span class="k">async</span> <span class="k">fn</span> <span class="f">limit_duration</span>(endpoint: <span class="t">Endpoint</span>, board: <span class="t">Arc</span>&lt;BoardObj&gt;) {
+    wokio::time::sleep(MAX_DURATION).<span class="k">await</span>;
+    board.expire();
+
+    <span class="c">// Give the participants some time to receive the call.
+</span>    wokio::time::sleep(Duration::from_secs(<span class="n">2</span>)).<span class="k">await</span>;
+    endpoint.close().<span class="k">await</span>;
+}
+
+<span class="c">/// Provides the board to the browser that has connected to us.
+</span><span class="k">async</span> <span class="k">fn</span> <span class="f">serve_connection</span>(connection: <span class="t">Connection</span>, board: <span class="t">Arc</span>&lt;BoardObj&gt;) -&gt; <span class="t">Result</span>&lt;(), JsValue&gt; {
+    <span class="k">let</span> (iroh_tx, iroh_rx) = connection.accept_bi().<span class="k">await</span>.map_err(js_error)?;
+
+    <span class="c">// Run Remoc over the stream and send a client for our board to the other browser.
+</span>    <span class="c">// Everything else happens when it uses this client to join.
+</span>    <span class="k">let</span> client = serve(board);
+    remoc::Connect::io(remoc::Cfg::default(), iroh_rx, iroh_tx).provide(client).<span class="k">await</span>.map_err(js_error)?;
+
+    <span class="c">// Keep the connection until it is closed by the other browser.
+</span>    connection.closed().<span class="k">await</span>;
+    <span class="t">Ok</span>(())
+}
+
+<span class="c">/// Serves the board and returns a client for it.
+///
+/// The client can be used in this browser or be sent to another one. In both cases its calls
+/// are executed by the server, which runs here.
+</span><span class="k">fn</span> <span class="f">serve</span>(board: <span class="t">Arc</span>&lt;BoardObj&gt;) -&gt; <span class="t">BoardClient</span> {
+    <span class="c">// Current limitations of the Rust compiler require that we explicitly specify the codec.
+</span>    <span class="k">let</span> (server, client) = BoardServerShared::&lt;_, codec::<span class="t">Default</span>&gt;::new(board);
+    spawn_local(<span class="k">async</span> <span class="k">move</span> {
+        <span class="k">let</span> _ = server.serve().<span class="k">await</span>;
+    });
+    client
+}
+
+<span class="c">/// Forwards events to the user interface.
+</span><span class="k">async</span> <span class="k">fn</span> <span class="f">show</span>(ui: <span class="t">Ui</span>, <span class="k">mut</span> events: <span class="t">UnboundedReceiver</span>&lt;Event&gt;) {
+    <span class="k">while</span> <span class="k">let</span> <span class="t">Some</span>(event) = events.recv().<span class="k">await</span> {
+        <span class="k">match</span> event {
+            Event::Line(Line { color, from, to }) =&gt; ui.line(color, from.x, from.y, to.x, to.y),
+            Event::Clear =&gt; ui.clear(),
+            Event::Cursor { color, position } =&gt; ui.cursor(color, position.map(|p| p.x), position.map(|p| p.y)),
+            Event::Waved { color } =&gt; ui.waved(color),
+            Event::Call { received, call } =&gt; ui.call(received, &amp;call),
+            Event::Expired =&gt; ui.expired(),
+            Event::Disconnected =&gt; ui.disconnected(),
+        }
+    }
+}
+
+<span class="k">fn</span> <span class="f">js_error</span>(error: <span class="t">impl</span> fmt::Display) -&gt; <span class="t">JsValue</span> {
+    js_sys::Error::new(&amp;error.to_string()).into()
+}</code></pre>
+    </article>
+    <article class="example-file" id="build-sh">
+        <h4><code>build.sh</code></h4>
+        <p>Compiles the whiteboard to WebAssembly and collects the files of the web page.</p>
+        <pre><code><span class="c">#!/usr/bin/env bash
+</span><span class="f">set</span> -euo pipefail
+
+<span class="n">example_dir</span>=<span class="s">"</span><span class="k">$(</span><span class="f">cd</span> -- <span class="s">"</span><span class="k">$(</span>dirname -- <span class="s">"${</span><span class="n">BASH_SOURCE</span>[0]<span class="s">}"</span><span class="k">)</span><span class="s">"</span> &amp;&amp; <span class="f">pwd</span><span class="k">)</span><span class="s">"</span>
+
+<span class="c"># The directory to place the web page in.
+</span><span class="n">out_dir</span>=<span class="s">"</span><span class="k">$(</span>realpath -m -- <span class="s">"${</span><span class="n">1</span><span class="k">:-</span><span class="s">"${</span><span class="n">example_dir</span><span class="s">}/target/web"}"</span><span class="k">)</span><span class="s">"</span>
+mkdir -p -- <span class="s">"${</span><span class="n">out_dir</span><span class="s">}"</span>
+
+<span class="c"># Compile the whiteboard and generate the JavaScript loader for it.
+</span>wasm-pack build <span class="s">\
+</span>    <span class="s">"${</span><span class="n">example_dir</span><span class="s">}"</span> <span class="s">\
+</span>    --target web <span class="s">\
+</span>    --release <span class="s">\
+</span>    --no-pack <span class="s">\
+</span>    --no-typescript <span class="s">\
+</span>    --out-name whiteboard_wasm <span class="s">\
+</span>    --out-dir <span class="s">"${</span><span class="n">out_dir</span><span class="s">}"</span>
+
+cp -- <span class="s">"${</span><span class="n">example_dir</span><span class="s">}"</span>/www/* <span class="s">"${</span><span class="n">out_dir</span><span class="s">}/"</span>
+rm -f -- <span class="s">"${</span><span class="n">out_dir</span><span class="s">}/.gitignore"</span></code></pre>
+    </article>
+</section>

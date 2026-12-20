@@ -8,6 +8,7 @@ permalink: /sitemap.xml
     <url><loc>{{ site.url }}/remote-channels.html</loc></url>
     <url><loc>{{ site.url }}/ipc.html</loc></url>
     <url><loc>{{ site.url }}/server-push.html</loc></url>
+    <url><loc>{{ site.url }}/iroh.html</loc></url>
     <url><loc>{{ site.url }}/erlang-messaging.html</loc></url>
     <url><loc>{{ site.url }}/postbag/</loc></url>
     <url><loc>{{ site.url }}/postbag/schema-evolution.html</loc></url>
@@ -24,6 +25,7 @@ permalink: /sitemap.xml
     <url><loc>{{ site.url }}/examples/rtc.html</loc></url>
     <url><loc>{{ site.url }}/examples/tracing.html</loc></url>
     <url><loc>{{ site.url }}/examples/rtc-web.html</loc></url>
+    <url><loc>{{ site.url }}/examples/whiteboard.html</loc></url>
     <url><loc>{{ site.url }}/examples/daemon.html</loc></url>
     <url><loc>{{ site.url }}/examples/pipelining.html</loc></url>
 </urlset>

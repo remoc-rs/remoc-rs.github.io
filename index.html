@@ -163,6 +163,11 @@ tx.send(<span class="t">CountReq</span> { up_to: <span class="n">4</span>, seq_t
                             <span>Connect Rust compiled to WebAssembly to a Rust server over WebSocket.</span>
                             <b>View example &rarr;</b>
                         </a>
+                        <a class="example-link" href="/examples/whiteboard.html">
+                            <strong>Peer-to-peer whiteboard</strong>
+                            <span>Try it live: a browser tab serves a whiteboard that you join with your phone.</span>
+                            <b>Open the whiteboard &rarr;</b>
+                        </a>
                         <a class="example-link" href="/examples/daemon.html">
                             <strong>Local timer daemon</strong>
                             <span>Use Unix sockets or Windows named pipes, with oneshot replies and broadcast updates.</span>
@@ -479,7 +484,7 @@ counter.<span class="f">increase</span>(<span class="n">45</span>).<span class="
                         </span>
                         <span class="transport-card-arrow" aria-hidden="true">&rarr;</span>
                     </a>
-                    <a class="transport-card" href="https://docs.rs/remoc/latest/remoc/transports/iroh/index.html">
+                    <a class="transport-card" href="/iroh.html">
                         <svg class="transport-icon" aria-hidden="true"><use href="#transport-iroh"/></svg>
                         <span class="transport-card-text">
                             <strong>Peer-to-peer through NAT</strong>
@@ -594,6 +599,13 @@ counter.<span class="f">increase</span>(<span class="n">45</span>).<span class="
                         <p>
                             Return a stream of updates or let the server call a client callback
                             over the same connection, including when the client is behind NAT.
+                        </p>
+                    </li>
+                    <li>
+                        <a href="/iroh.html">RPC and channels over iroh</a>
+                        <p>
+                            Call traits and pass channels between two machines behind NAT, using a
+                            peer-to-peer connection.
                         </p>
                     </li>
                     <li>

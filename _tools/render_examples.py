@@ -234,6 +234,52 @@ EXAMPLES = [
         ],
     ),
     Example(
+        id="iroh",
+        directory="examples/iroh",
+        crates=[
+            Crate(
+                "remoc-iroh-example",
+                "Lets an operator control a machine over a peer-to-peer connection.",
+                [
+                    File("Cargo.toml", MANIFEST),
+                    File(
+                        "src/main.rs",
+                        "Defines the traits provided by the machine and the operator, and "
+                        "connects both using iroh.",
+                    ),
+                ],
+                directory=".",
+            ),
+        ],
+    ),
+    Example(
+        id="whiteboard",
+        directory="examples/whiteboard",
+        crates=[
+            Crate(
+                "remoc-whiteboard-example",
+                "A whiteboard that is served by one browser and shared with others.",
+                [
+                    File("Cargo.toml", MANIFEST),
+                    File(
+                        "src/lib.rs",
+                        "Defines and implements the traits of the whiteboard and its participants.",
+                    ),
+                    File(
+                        "src/web.rs",
+                        "Connects browsers using iroh and exposes the whiteboard to JavaScript "
+                        "with <code>wasm-bindgen</code>.",
+                    ),
+                    File(
+                        "build.sh",
+                        "Compiles the whiteboard to WebAssembly and collects the files of the web page.",
+                    ),
+                ],
+                directory=".",
+            ),
+        ],
+    ),
+    Example(
         id="daemon",
         directory="examples/daemon",
         crates=[

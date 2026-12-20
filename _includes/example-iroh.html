@@ -1,0 +1,254 @@
+<!-- generated from remoc 71327b9 by _tools/render_examples.py -->
+<section class="example-crate">
+    <h3>remoc-iroh-example</h3>
+    <p class="example-crate-role">Lets an operator control a machine over a peer-to-peer connection.</p>
+    <article class="example-file" id="Cargo-toml">
+        <h4><code>Cargo.toml</code></h4>
+        <p>Its dependencies.</p>
+        <pre><code><span class="t">[package]</span>
+name = <span class="s">"remoc-iroh-example"</span>
+version = <span class="s">"0.0.0"</span>
+edition = <span class="s">"2024"</span>
+publish = <span class="t">false</span>
+
+<span class="t">[dependencies]</span>
+remoc = { version = <span class="s">"0.20"</span> }
+
+iroh = <span class="s">"1"</span>
+serde = { version = <span class="s">"1"</span>, features = [<span class="s">"derive"</span>] }
+tokio = { version = <span class="s">"1"</span>, features = [<span class="s">"io-std"</span>, <span class="s">"io-util"</span>, <span class="s">"macros"</span>, <span class="s">"rt-multi-thread"</span>, <span class="s">"time"</span>] }</code></pre>
+    </article>
+    <article class="example-file" id="src-main-rs">
+        <h4><code>src/main.rs</code></h4>
+        <p>Defines the traits provided by the machine and the operator, and connects both using iroh.</p>
+        <pre><code><span class="c">//! Remote trait calls, channels and callbacks between two machines connected by iroh.
+//!
+//! Two libraries share the work in this example:
+//!
+//! * **iroh** establishes the connection. Every program has an endpoint that is identified
+//!   by a public key. You connect to this key instead of an IP address, and iroh finds a
+//!   way to the other machine, even if both are behind NAT. The result is an encrypted
+//!   connection that transports streams of bytes.
+//! * **Remoc** turns such a stream of bytes into something you can program against. You
+//!   write a Rust trait, and the other machine calls its methods. Arguments and return
+//!   values can contain channels and clients for further objects, which keep working after
+//!   the call has returned.
+//!
+//! There is no message enum, no serialization code and no interface definition language.
+//!
+//! Run the program without arguments on the machine that should be controlled. Then run it
+//! on another machine with the endpoint id that has been printed.
+</span>
+<span class="k">use</span> iroh::{Endpoint, EndpointId, endpoint::presets};
+<span class="k">use</span> remoc::{codec, prelude::*};
+<span class="k">use</span> std::{error::Error, sync::Arc, sync::Mutex, time::Duration};
+<span class="k">use</span> tokio::{
+    io::{AsyncBufReadExt, BufReader, stdin},
+    time::{Instant, sleep},
+};
+
+<span class="c">/// Identifies the protocol of this example to iroh.
+///
+/// An endpoint can serve multiple protocols. Both sides must specify the same identifier,
+/// otherwise the connection is refused. Change it if you make incompatible changes.
+</span><span class="k">const</span> ALPN: <span class="k">&amp;</span>[<span class="t">u8</span>] = <span class="s">b"remoc-example/machine/1"</span>;
+
+<span class="c">/// Provided by the machine that should be reachable from everywhere.
+///
+/// This trait is the whole protocol. The attribute generates `MachineClient`, which
+/// implements the trait by forwarding each call to the other side, and servers such as
+/// `MachineServerShared`, which execute these calls on your object.
+///
+/// A call over the network can always fail, for example because the connection was lost.
+/// Thus, every method returns a `Result` with an error that can represent this.
+</span><span class="a">#[rtc::remote]</span>
+<span class="k">pub</span> <span class="k">trait</span> Machine {
+    <span class="c">/// Returns the operating system of the machine.
+</span>    <span class="k">async</span> <span class="k">fn</span> <span class="f">os</span>(&amp;<span class="k">self</span>) -&gt; <span class="t">Result</span>&lt;<span class="t">String</span>, rtc::CallError&gt;;
+
+    <span class="c">/// Returns a channel that receives the uptime every second.
+</span>    <span class="c">///
+</span>    <span class="c">/// The receiver is an ordinary return value. Remoc connects it to the sender, which
+</span>    <span class="c">/// stays on the machine, and the values are sent over the existing connection.
+</span>    <span class="k">async</span> <span class="k">fn</span> <span class="f">uptime</span>(&amp;<span class="k">self</span>) -&gt; <span class="t">Result</span>&lt;rch::mpsc::Receiver&lt;Duration&gt;, rtc::CallError&gt;;
+
+    <span class="c">/// Restarts the machine, if the operator agrees.
+</span>    <span class="c">///
+</span>    <span class="c">/// The argument is a client for an object that lives at the operator. The machine can
+</span>    <span class="c">/// use it to call back, without the operator having to accept a connection.
+</span>    <span class="k">async</span> <span class="k">fn</span> <span class="f">restart</span>(&amp;<span class="k">self</span>, operator: <span class="t">OperatorClient</span>) -&gt; <span class="t">Result</span>&lt;<span class="t">bool</span>, rtc::CallError&gt;;
+}
+
+<span class="c">/// Provided by the person controlling the machine, so that the machine can call back.
+///
+/// In Remoc there is no fixed client or server role. Both sides can provide objects.
+</span><span class="a">#[rtc::remote]</span>
+<span class="k">pub</span> <span class="k">trait</span> Operator {
+    <span class="c">/// Asks the operator a question.
+</span>    <span class="k">async</span> <span class="k">fn</span> <span class="f">confirm</span>(&amp;<span class="k">self</span>, question: <span class="t">String</span>) -&gt; <span class="t">Result</span>&lt;<span class="t">bool</span>, rtc::CallError&gt;;
+}
+
+<span class="c">/// The object that is called by the operators.
+</span><span class="k">struct</span> <span class="t">MachineObj</span> {
+    started: <span class="t">Mutex</span>&lt;Instant&gt;,
+}
+
+<span class="c">// This is an ordinary implementation of the trait. Nothing in here needs to know that the
+// calls arrive over a network.
+</span><span class="k">impl</span> Machine <span class="k">for</span> MachineObj {
+    <span class="k">async</span> <span class="k">fn</span> <span class="f">os</span>(&amp;<span class="k">self</span>) -&gt; <span class="t">Result</span>&lt;<span class="t">String</span>, rtc::CallError&gt; {
+        <span class="t">Ok</span>(std::env::consts::OS.to_string())
+    }
+
+    <span class="k">async</span> <span class="k">fn</span> <span class="f">uptime</span>(&amp;<span class="k">self</span>) -&gt; <span class="t">Result</span>&lt;rch::mpsc::Receiver&lt;Duration&gt;, rtc::CallError&gt; {
+        <span class="c">// A remote channel is used like an mpsc channel from Tokio. However, its halves can be
+</span>        <span class="c">// sent to another machine.
+</span>        <span class="k">let</span> (tx, rx) = rch::mpsc::channel();
+        <span class="k">let</span> started = *<span class="k">self</span>.started.lock().unwrap();
+
+        tokio::spawn(<span class="k">async</span> <span class="k">move</span> {
+            <span class="c">// Sending fails once the operator drops the receiver or disconnects, so this
+</span>            <span class="c">// task ends by itself. If the operator receives too slowly, sending waits.
+</span>            <span class="k">while</span> tx.send(started.elapsed()).<span class="k">await</span>.is_ok() {
+                sleep(Duration::from_secs(<span class="n">1</span>)).<span class="k">await</span>;
+            }
+        });
+
+        <span class="c">// The method returns at once, while the task above continues to send.
+</span>        <span class="t">Ok</span>(rx)
+    }
+
+    <span class="k">async</span> <span class="k">fn</span> <span class="f">restart</span>(&amp;<span class="k">self</span>, operator: <span class="t">OperatorClient</span>) -&gt; <span class="t">Result</span>&lt;<span class="t">bool</span>, rtc::CallError&gt; {
+        <span class="c">// This calls from the machine to the operator over the same connection and waits
+</span>        <span class="c">// for the answer. Other calls are still processed in the meantime.
+</span>        <span class="k">let</span> confirmed = operator.confirm(<span class="s">"Really restart?"</span>.to_string()).<span class="k">await</span>?;
+
+        <span class="k">if</span> confirmed {
+            <span class="m">println!</span>(<span class="s">"Pretending to restart"</span>);
+            *<span class="k">self</span>.started.lock().unwrap() = Instant::now();
+        }
+
+        <span class="t">Ok</span>(confirmed)
+    }
+}
+
+<span class="c">/// The object that is called by the machine.
+</span><span class="k">struct</span> <span class="t">OperatorObj</span>;
+
+<span class="k">impl</span> Operator <span class="k">for</span> OperatorObj {
+    <span class="k">async</span> <span class="k">fn</span> <span class="f">confirm</span>(&amp;<span class="k">self</span>, question: <span class="t">String</span>) -&gt; <span class="t">Result</span>&lt;<span class="t">bool</span>, rtc::CallError&gt; {
+        <span class="m">println!</span>(<span class="s">"The machine asks: {question} [y/n]"</span>);
+        <span class="k">let</span> answer = BufReader::new(stdin()).lines().next_line().<span class="k">await</span>;
+        <span class="t">Ok</span>(<span class="m">matches!</span>(answer, <span class="t">Ok</span>(<span class="t">Some</span>(answer)) <span class="k">if</span> answer.trim() == <span class="s">"y"</span>))
+    }
+}
+
+<span class="c">/// Makes this machine available to everyone who knows its endpoint id.
+</span><span class="k">async</span> <span class="k">fn</span> <span class="f">serve</span>() -&gt; <span class="t">Result</span>&lt;(), <span class="t">Box</span>&lt;<span class="k">dyn</span> Error&gt;&gt; {
+    <span class="c">// --- iroh: become reachable ---
+</span>
+    <span class="c">// The preset uses the servers operated by the developers of iroh. They help finding the
+</span>    <span class="c">// other endpoint and relay the encrypted data if no direct connection is possible.
+</span>    <span class="c">//
+</span>    <span class="c">// This generates a new key, and thus a new endpoint id, on every start.
+</span>    <span class="c">// Store the key and set it using `Builder::secret_key` to keep the endpoint id.
+</span>    <span class="k">let</span> endpoint =
+        Endpoint::builder(presets::N0).alpns(<span class="m">vec!</span>[ALPN.to_vec()]).bind().<span class="k">await</span>?;
+
+    <span class="c">// Wait until the endpoint can be reached from other networks.
+</span>    endpoint.online().<span class="k">await</span>;
+    <span class="m">println!</span>(<span class="s">"To control this machine run: cargo run -- {}"</span>, endpoint.id());
+
+    <span class="c">// The same object is shared by all operators.
+</span>    <span class="k">let</span> machine = Arc::new(MachineObj { started: <span class="t">Mutex</span>::new(Instant::now()) });
+
+    <span class="k">while</span> <span class="k">let</span> <span class="t">Some</span>(incoming) = endpoint.accept().<span class="k">await</span> {
+        <span class="k">let</span> machine = machine.clone();
+        tokio::spawn(<span class="k">async</span> <span class="k">move</span> {
+            <span class="k">let</span> <span class="t">Ok</span>(connection) = incoming.<span class="k">await</span> <span class="k">else</span> { <span class="k">return</span> };
+
+            <span class="c">// iroh has verified that the operator owns the secret key belonging to this id.
+</span>            <span class="c">// Compare it with a list of known operators here to restrict access.
+</span>            <span class="m">println!</span>(<span class="s">"Connected to operator {}"</span>, connection.remote_id());
+
+            <span class="c">// Accept the stream opened by the operator. One stream is sufficient, since
+</span>            <span class="c">// Remoc transfers all calls and channels over it.
+</span>            <span class="k">let</span> <span class="t">Ok</span>((iroh_tx, iroh_rx)) = connection.accept_bi().<span class="k">await</span> <span class="k">else</span> { <span class="k">return</span> };
+
+            <span class="c">// --- Remoc: provide our object ---
+</span>
+            <span class="c">// The server executes the calls that are made using the client.
+</span>            <span class="c">// Current limitations of the Rust compiler require that we explicitly
+</span>            <span class="c">// specify the codec.
+</span>            <span class="k">let</span> (server, client) = MachineServerShared::&lt;_, codec::<span class="t">Default</span>&gt;::new(machine);
+
+            <span class="c">// Run Remoc over the stream and send the client to the operator.
+</span>            <span class="c">// This would look the same for a TCP connection or a Unix socket.
+</span>            <span class="k">let</span> connect = remoc::Connect::io(remoc::Cfg::default(), iroh_rx, iroh_tx);
+            <span class="k">if</span> connect.provide(client).<span class="k">await</span>.is_ok() {
+                <span class="c">// Process calls until the operator disconnects.
+</span>                <span class="k">let</span> _ = server.serve().<span class="k">await</span>;
+            }
+
+            <span class="m">println!</span>(<span class="s">"Operator disconnected"</span>);
+        });
+    }
+
+    <span class="t">Ok</span>(())
+}
+
+<span class="c">/// Controls the machine with the specified endpoint id.
+</span><span class="k">async</span> <span class="k">fn</span> <span class="f">control</span>(machine_id: <span class="t">EndpointId</span>) -&gt; <span class="t">Result</span>&lt;(), <span class="t">Box</span>&lt;<span class="k">dyn</span> Error&gt;&gt; {
+    <span class="c">// --- iroh: connect to the machine ---
+</span>
+    <span class="c">// Keep the endpoint, since dropping it aborts the connection.
+</span>    <span class="k">let</span> endpoint = Endpoint::bind(presets::N0).<span class="k">await</span>?;
+
+    <span class="c">// The endpoint id is all we need to know. iroh looks up how to reach the machine and
+</span>    <span class="c">// verifies that we are really talking to the owner of this key.
+</span>    <span class="k">let</span> connection = endpoint.connect(machine_id, ALPN).<span class="k">await</span>?;
+    <span class="k">let</span> (iroh_tx, iroh_rx) = connection.open_bi().<span class="k">await</span>?;
+
+    <span class="c">// --- Remoc: use the object of the machine ---
+</span>
+    <span class="c">// Run Remoc over the stream and receive the client sent by the machine.
+</span>    <span class="k">let</span> machine: <span class="t">MachineClient</span> =
+        remoc::Connect::io(remoc::Cfg::default(), iroh_rx, iroh_tx).consume().<span class="k">await</span>?;
+
+    <span class="c">// A remote call. It looks like calling a method on a local object.
+</span>    <span class="m">println!</span>(<span class="s">"The machine is running {}"</span>, machine.os().<span class="k">await</span>?);
+
+    <span class="c">// A call that returns a channel. The machine sends a new value every second, and we
+</span>    <span class="c">// just receive them. There is no need to ask for each one.
+</span>    <span class="k">let</span> <span class="k">mut</span> uptime = machine.uptime().<span class="k">await</span>?;
+    <span class="k">for</span> _ <span class="k">in</span> <span class="n">0</span>..<span class="n">3</span> {
+        <span class="k">if</span> <span class="k">let</span> <span class="t">Some</span>(uptime) = uptime.recv().<span class="k">await</span>? {
+            <span class="m">println!</span>(<span class="s">"It has been up for {} s"</span>, uptime.as_secs());
+        }
+    }
+
+    <span class="c">// Receiving further values is not necessary. Dropping the channel tells the machine
+</span>    <span class="c">// to stop sending, while the connection and all other channels remain usable.
+</span>    <span class="t">drop</span>(uptime);
+
+    <span class="c">// A call that lets the machine call us back. For that we serve an object of our own and
+</span>    <span class="c">// pass its client as an argument.
+</span>    <span class="k">let</span> (server, operator) = OperatorServerShared::new(Arc::new(OperatorObj));
+    tokio::spawn(server.serve());
+    <span class="m">println!</span>(<span class="s">"Restarted: {}"</span>, machine.restart(operator).<span class="k">await</span>?);
+
+    endpoint.close().<span class="k">await</span>;
+    <span class="t">Ok</span>(())
+}
+
+<span class="a">#[tokio::main]</span>
+<span class="k">async</span> <span class="k">fn</span> <span class="f">main</span>() -&gt; <span class="t">Result</span>&lt;(), <span class="t">Box</span>&lt;<span class="k">dyn</span> Error&gt;&gt; {
+    <span class="c">// Both roles are part of the same program, so they always use the same traits.
+</span>    <span class="c">// If they were separate programs, the traits would be placed into a shared crate.
+</span>    <span class="k">match</span> std::env::args().nth(<span class="n">1</span>) {
+        <span class="t">Some</span>(machine_id) =&gt; control(machine_id.parse()?).<span class="k">await</span>,
+        <span class="t">None</span> =&gt; serve().<span class="k">await</span>,
+    }
+}</code></pre>
+    </article>
+</section>

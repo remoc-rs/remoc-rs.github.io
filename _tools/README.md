@@ -62,6 +62,13 @@ Regenerate the listings after changing an example in the Remoc checkout:
 python3 _tools/render_examples.py ../remoc
 ```
 
+The whiteboard is a live example. After changing it, also rebuild its WebAssembly
+module, which is stored in `examples/whiteboard/`:
+
+```
+_tools/build_whiteboard.sh ../remoc
+```
+
 Build with `jekyll build --safe --strict_front_matter` before deploying. Afterwards,
 use Search Console and Bing Webmaster Tools to inspect indexing and actual query
 impressions. A local build, sitemap submission or IndexNow acceptance cannot verify

@@ -26,6 +26,9 @@ built on Tokio.
 - [Server push and callbacks](https://remoc.rs/server-push.html): calls that
   return or accept channels, and clients that serve traits of their own, so the
   server can push events and call back through NAT.
+- [RPC and channels over iroh](https://remoc.rs/iroh.html): trait calls, channels
+  and callbacks over a peer-to-peer connection between machines behind NAT, and a
+  comparison with irpc.
 - [Erlang-style message passing](https://remoc.rs/erlang-messaging.html):
   distributed Erlang's model of sending messages and addresses between machines,
   with typed messages and bounded channels; what OTP has that Remoc does not.
@@ -42,6 +45,8 @@ built on Tokio.
 - [Local timer daemon](https://remoc.rs/examples/daemon.html): a daemon and CLI
   using Unix sockets or Windows named pipes, with oneshot replies and broadcast
   notifications.
+- [Peer-to-peer whiteboard](https://remoc.rs/examples/whiteboard.html): a shared
+  whiteboard served by a browser tab, using Remoc and iroh compiled to WebAssembly.
 - [RPC pipelining](https://remoc.rs/examples/pipelining.html): compare sequential
   and pipelined calls over a simulated high-latency connection.
 - [API documentation](https://docs.rs/remoc)

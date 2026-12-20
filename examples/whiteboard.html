@@ -1,0 +1,111 @@
+---
+layout: base
+project: remoc
+title: "Peer-to-peer whiteboard: Rust in two browsers, connected by iroh"
+description: >-
+  Start a shared whiteboard in a browser tab and join it from your phone. A live
+  example of Rust RPC and channels between web browsers using Remoc and iroh.
+social_description: >-
+  A shared whiteboard whose server is a browser tab. Open it, scan the code with your
+  phone and draw.
+canonical: /examples/whiteboard.html
+example: whiteboard
+nav_url: /examples/channels.html
+---
+
+    <header class="page-header">
+        {% include nav.html %}
+
+        <div class="wrap">
+            <h1>Example: a whiteboard served by a browser tab</h1>
+            <p class="lead">
+                Start the whiteboard, scan the code with your phone and draw on both. The tab
+                that started the whiteboard is the server for all others.
+            </p>
+
+            {% include example-tabs.html %}
+        </div>
+    </header>
+
+    <main id="content">
+        <section class="section">
+            <div class="wrap">
+                <link rel="stylesheet" href="/examples/whiteboard/whiteboard.css">
+                <div id="whiteboard" data-privacy="/impressum.html#whiteboard"></div>
+                <script type="module" src="/examples/whiteboard/whiteboard.js"></script>
+                <noscript><p>The whiteboard requires JavaScript and WebAssembly.</p></noscript>
+            </div>
+        </section>
+
+        <section class="section alt">
+            <div class="wrap narrow">
+                <h2>How it works</h2>
+                <p>
+                    All browsers run the same Rust program compiled to WebAssembly.
+                    <a href="/iroh.html">iroh</a> connects them using the public key contained in the
+                    link, and Remoc runs over this connection. Since browsers cannot connect to
+                    each other directly using iroh, the data goes through a relay server operated by
+                    number&nbsp;0,&nbsp;Inc., the company developing iroh. It is encrypted between the
+                    browsers, so the relay server cannot read it.
+                </p>
+                <p>
+                    Joining the whiteboard is a single remote call. The participant hands over its
+                    side of the conversation and gets back everything it needs for drawing:
+                </p>
+                <ul>
+                    <li><strong>Pen:</strong> an mpsc sender for the lines drawn by the participant.</li>
+                    <li><strong>Cursor:</strong> a watch receiver, since only the latest position of
+                        the cursor is of interest.</li>
+                    <li><strong>Lines and cursors:</strong> subscriptions to
+                        <a href="https://docs.rs/remoc/latest/remoc/robs/index.html">observable
+                        collections</a>. They provide what is already on the board, followed by
+                        each change. Thus, you can join at any time.</li>
+                    <li><strong>Page:</strong> a client for an object of the participant. The
+                        board uses it to call the participant when someone waves.</li>
+                </ul>
+                <p>
+                    The tab that started the whiteboard joins its own board in the same way. The
+                    only difference is that its calls do not go over the network. The whiteboard exists
+                    only in this tab and is gone once you close it, or after one hour at the latest.
+                </p>
+            </div>
+        </section>
+
+        <section class="section">
+            <div class="wrap narrow">
+                <h2>Running it yourself</h2>
+                <p>
+                    Clone the repository and install the WebAssembly build prerequisites:
+                </p>
+                <pre class="cmd"><code>git clone {{ site.repo }}
+cd remoc
+rustup target add wasm32-unknown-unknown
+cargo install wasm-pack</code></pre>
+                <p class="section-foot">
+                    Build the whiteboard and serve it using any web server for static files:
+                </p>
+                <pre class="cmd"><code>./examples/whiteboard/build.sh
+python3 -m http.server 9873 --directory examples/whiteboard/target/web</code></pre>
+                <p class="section-foot">
+                    Then open <a href="http://127.0.0.1:9873">http://127.0.0.1:9873</a>.
+                </p>
+            </div>
+        </section>
+
+        <section class="section alt">
+            <div class="wrap">
+                <h2>Source code</h2>
+                <p class="section-lead">
+                    The whiteboard itself is in <code>lib.rs</code> and does not know about iroh.
+                    The connection between the browsers is established in <code>web.rs</code>.
+                </p>
+
+                {% include example-whiteboard.html %}
+
+                <p class="section-foot">
+                    <a class="button icon-link" href="{{ site.repo }}/tree/master/examples/whiteboard"><span
+                            class="icon github" aria-hidden="true"></span>Browse it on GitHub</a>
+                </p>
+            </div>
+        </section>
+    </main>
