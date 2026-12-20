@@ -33,8 +33,8 @@ nav: home
                 A channel endpoint is
                 an ordinary value that can travel inside a message, creating a new communication path
                 wherever it arrives, without opening a port, looking up a name or registering anything.
-                RPC calls, channels and remote&nbsp;objects are multiplexed over one TCP, TLS, QUIC, WebSocket,
-                pipe or other transport connection, each with independent flow control.
+                RPC calls, channels and remote&nbsp;objects are multiplexed over one TCP, TLS, QUIC, iroh,
+                WebSocket, pipe or other transport connection, each with independent flow control.
             </p>
 
             <div class="cta">
@@ -343,7 +343,8 @@ counter.<span class="f">increase</span>(<span class="n">45</span>).<span class="
                     <p>
                         Remoc is transport-independent. It operates over an <code>AsyncRead</code> and
                         <code>AsyncWrite</code> pair or a <code>Sink</code> and <code>Stream</code> of
-                        packets. Worked examples cover TCP, TLS, QUIC, WebSockets and pipes.
+                        packets. Worked examples cover TCP, TLS, QUIC, iroh, WebSockets
+                        and pipes.
                     </p>
                     <p><a href="#transports">Transports &rarr;</a></p>
                 </article>
@@ -475,6 +476,14 @@ counter.<span class="f">increase</span>(<span class="n">45</span>).<span class="
                         <span class="transport-card-text">
                             <strong>QUIC</strong>
                             <span>quinn</span>
+                        </span>
+                        <span class="transport-card-arrow" aria-hidden="true">&rarr;</span>
+                    </a>
+                    <a class="transport-card" href="https://docs.rs/remoc/latest/remoc/transports/iroh/index.html">
+                        <svg class="transport-icon" aria-hidden="true"><use href="#transport-iroh"/></svg>
+                        <span class="transport-card-text">
+                            <strong>Peer-to-peer through NAT</strong>
+                            <span>iroh</span>
                         </span>
                         <span class="transport-card-arrow" aria-hidden="true">&rarr;</span>
                     </a>

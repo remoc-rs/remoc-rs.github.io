@@ -123,6 +123,15 @@
         <path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/>
     </symbol>
 
+    <symbol id="transport-iroh" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+        stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="4.5" cy="17" r="2.5"/>
+        <circle cx="19.5" cy="17" r="2.5"/>
+        <path d="M7 17h10"/>
+        <rect x="9.5" y="3" width="5" height="5" rx="1"/>
+        <path d="M6 14.2 8.6 9.6M18 14.2l-2.6-4.6" stroke-dasharray="1.5 2.6"/>
+    </symbol>
+
     <symbol id="transport-websocket" viewBox="0 0 24 24" fill="none" stroke="currentColor"
         stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
         <path d="M7 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h3M17 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/>

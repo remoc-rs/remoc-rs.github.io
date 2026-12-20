@@ -42,7 +42,7 @@ faq:
   - q: "Which transports can I use?"
     a: >-
       Any ordered byte or packet stream, for example TCP, TLS, a QUIC stream, a
-      WebSocket, a UNIX socket, a pipe to a child process or a serial link. Remoc implements no transport
+      peer-to-peer connection using iroh, a WebSocket, a UNIX socket, a pipe to a child process or a serial link. Remoc implements no transport
       itself and runs over the connection you already have.
 ---
 
@@ -93,7 +93,8 @@ faq:
                     over the network inside a message, like you would hand its endpoint to
                     another task. Each
                     channel is typed and all channels between two peers are multiplexed over one
-                    connection, which may be TCP, TLS, QUIC, a WebSocket, a UNIX socket or a pipe.
+                    connection, which may be TCP, TLS, QUIC, iroh, a WebSocket, a UNIX socket or
+                    a pipe.
                 </p>
                 <p>
                     The program keeps its architecture. Tasks still talk through channels;
