@@ -1,4 +1,4 @@
-<!-- generated from remoc 6536684 by _tools/render_examples.py -->
+<!-- generated from remoc 6e67c8a by _tools/render_examples.py -->
 <section class="example-crate">
     <h3>pizzeria</h3>
     <p class="example-crate-role">Defines the remote trait and the tracing setup shared by the client and server.</p>
@@ -11,13 +11,13 @@ version = <span class="s">"0.1.0"</span>
 edition = <span class="s">"2024"</span>
 
 <span class="t">[dependencies]</span>
-remoc = { version = <span class="s">"0.20"</span> }
+remoc = { version = <span class="s">"0.20"</span>, features = [<span class="s">"otel_0_33"</span>] }
 serde = { version = <span class="s">"1.0"</span>, features = [<span class="s">"derive"</span>] }
 tracing-subscriber = { version = <span class="s">"0.3.22"</span>, features = [<span class="s">"env-filter"</span>] }
-tracing-opentelemetry = <span class="s">"0.33"</span>
-opentelemetry = <span class="s">"0.32"</span>
-opentelemetry_sdk = <span class="s">"0.32"</span>
-opentelemetry-otlp = { version = <span class="s">"0.32"</span>, features = [<span class="s">"grpc-tonic"</span>] }</code></pre>
+tracing-opentelemetry = <span class="s">"0.34"</span>
+opentelemetry = <span class="s">"0.33"</span>
+opentelemetry_sdk = <span class="s">"0.33"</span>
+opentelemetry-otlp = { version = <span class="s">"0.33"</span>, features = [<span class="s">"grpc-tonic"</span>] }</code></pre>
     </article>
     <article class="example-file" id="pizzeria-src-lib-rs">
         <h4><code>pizzeria/src/lib.rs</code></h4>
@@ -130,7 +130,7 @@ tracing = <span class="s">"0.1"</span></code></pre>
         <pre><code><span class="c">//! This crate implements the server of the remote pizzeria service.
 </span><span class="a">#![warn(missing_docs)]</span>
 
-<span class="k">use</span> remoc::{codec, prelude::*};
+<span class="k">use</span> remoc::prelude::*;
 <span class="k">use</span> std::{net::Ipv4Addr, sync::Arc, time::Duration};
 <span class="k">use</span> tokio::{net::TcpListener, time::sleep};
 <span class="k">use</span> tracing::{Instrument, info_span, instrument};
@@ -219,10 +219,7 @@ tracing = <span class="s">"0.1"</span></code></pre>
 </span>                    <span class="c">//
 </span>                    <span class="c">// The server proxy executes all incoming method calls on the
 </span>                    <span class="c">// shared pizzeria_obj.
-</span>                    <span class="c">//
-</span>                    <span class="c">// Current limitations of the Rust compiler require that we
-</span>                    <span class="c">// explicitly specify the codec.
-</span>                    <span class="k">let</span> (server, client) = PizzeriaServerShared::&lt;_, codec::<span class="t">Default</span>&gt;::new(pizzeria_obj);
+</span>                    <span class="k">let</span> (server, client) = PizzeriaServerShared::new(pizzeria_obj);
 
                     <span class="c">// Establish a Remoc connection with default configuration over
 </span>                    <span class="c">// the TCP connection and provide (i.e. send) the pizzeria

@@ -140,9 +140,7 @@ faq:
 <span class="c">// --- Remoc: provide our object ---
 </span>
 <span class="c">// The server executes the calls that are made using the client.
-// Current limitations of the Rust compiler require that we explicitly
-// specify the codec.
-</span><span class="k">let</span> (server, client) = MachineServerShared::&lt;_, codec::<span class="t">Default</span>&gt;::new(machine);
+</span><span class="k">let</span> (server, client) = MachineServerShared::new(machine);
 
 <span class="c">// Run Remoc over the stream and send the client to the operator.
 // This would look the same for a TCP connection or a Unix socket.

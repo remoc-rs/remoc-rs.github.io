@@ -1,4 +1,4 @@
-<!-- generated from remoc 6536684 by _tools/render_examples.py -->
+<!-- generated from remoc 6e67c8a by _tools/render_examples.py -->
 <section class="example-crate">
     <h3>build</h3>
     <p class="example-crate-role">Builds the WebAssembly client before compiling the server that embeds it.</p>
@@ -156,7 +156,7 @@ tracing-subscriber = { version = <span class="s">"0.3"</span>, features = [<span
 };
 <span class="k">use</span> counter_web::{ChangeError, Counter, CounterServerSharedMut, HTTP_PORT};
 <span class="k">use</span> futures::{SinkExt, StreamExt, future};
-<span class="k">use</span> remoc::{codec, prelude::*};
+<span class="k">use</span> remoc::prelude::*;
 <span class="k">use</span> std::{net::Ipv4Addr, sync::Arc};
 <span class="k">use</span> tokio::sync::RwLock;
 
@@ -268,7 +268,7 @@ tracing-subscriber = { version = <span class="s">"0.3"</span>, features = [<span
     });
 
     <span class="c">// The macro-generated server executes calls on the counter shared by all connections.
-</span>    <span class="k">let</span> (server, client) = CounterServerSharedMut::&lt;_, codec::<span class="t">Default</span>&gt;::new(counter);
+</span>    <span class="k">let</span> (server, client) = CounterServerSharedMut::new(counter);
 
     <span class="c">// Send its client proxy to the browser, then serve calls arriving through that proxy.
 </span>    remoc::Connect::framed(remoc::Cfg::default(), transport_tx, transport_rx)

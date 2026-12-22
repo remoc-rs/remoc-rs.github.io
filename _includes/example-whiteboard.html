@@ -1,4 +1,4 @@
-<!-- generated from remoc 71327b9 by _tools/render_examples.py -->
+<!-- generated from remoc 6e67c8a by _tools/render_examples.py -->
 <section class="example-crate">
     <h3>remoc-whiteboard-example</h3>
     <p class="example-crate-role">A whiteboard that is served by one browser and shared with others.</p>
@@ -492,7 +492,7 @@ panic = <span class="s">"abort"</span></code></pre>
     Endpoint, EndpointAddr, RelayMode, RelayUrl,
     endpoint::{Connection, presets},
 };
-<span class="k">use</span> remoc::{codec, prelude::*};
+<span class="k">use</span> remoc::prelude::*;
 <span class="k">use</span> std::{fmt, sync::Arc, time::Duration};
 <span class="k">use</span> tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 <span class="k">use</span> wasm_bindgen::prelude::*;
@@ -716,8 +716,7 @@ panic = <span class="s">"abort"</span></code></pre>
 /// The client can be used in this browser or be sent to another one. In both cases its calls
 /// are executed by the server, which runs here.
 </span><span class="k">fn</span> <span class="f">serve</span>(board: <span class="t">Arc</span>&lt;BoardObj&gt;) -&gt; <span class="t">BoardClient</span> {
-    <span class="c">// Current limitations of the Rust compiler require that we explicitly specify the codec.
-</span>    <span class="k">let</span> (server, client) = BoardServerShared::&lt;_, codec::<span class="t">Default</span>&gt;::new(board);
+    <span class="k">let</span> (server, client) = BoardServerShared::new(board);
     spawn_local(<span class="k">async</span> <span class="k">move</span> {
         <span class="k">let</span> _ = server.serve().<span class="k">await</span>;
     });

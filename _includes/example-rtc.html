@@ -1,4 +1,4 @@
-<!-- generated from remoc 6536684 by _tools/render_examples.py -->
+<!-- generated from remoc 6e67c8a by _tools/render_examples.py -->
 <section class="example-crate">
     <h3>counter</h3>
     <p class="example-crate-role">Defines the remote trait shared by the client and server.</p>
@@ -91,7 +91,7 @@ tracing-subscriber = { version = <span class="s">"0.3.22"</span>, features = [<s
         <pre><code><span class="c">//! This crate implements the server of the remote counting service.
 </span><span class="a">#![warn(missing_docs)]</span>
 
-<span class="k">use</span> remoc::{codec, prelude::*};
+<span class="k">use</span> remoc::prelude::*;
 <span class="k">use</span> std::{net::Ipv4Addr, sync::Arc, time::Duration};
 <span class="k">use</span> tokio::{net::TcpListener, sync::RwLock, time::sleep};
 <span class="k">use</span> tracing::{Instrument, info_span};
@@ -205,10 +205,7 @@ tracing-subscriber = { version = <span class="s">"0.3.22"</span>, features = [<s
                 <span class="c">// Create a server proxy and client for the accepted connection.
 </span>                <span class="c">//
 </span>                <span class="c">// The server proxy executes all incoming method calls on the shared counter_obj.
-</span>                <span class="c">//
-</span>                <span class="c">// Current limitations of the Rust compiler require that we explicitly
-</span>                <span class="c">// specify the codec.
-</span>                <span class="k">let</span> (server, client) = CounterServerSharedMut::&lt;_, codec::<span class="t">Default</span>&gt;::new(counter_obj);
+</span>                <span class="k">let</span> (server, client) = CounterServerSharedMut::new(counter_obj);
 
                 <span class="c">// Establish a Remoc connection with default configuration over the TCP connection and
 </span>                <span class="c">// provide (i.e. send) the counter client to the client.

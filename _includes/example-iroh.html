@@ -1,4 +1,4 @@
-<!-- generated from remoc 71327b9 by _tools/render_examples.py -->
+<!-- generated from remoc 6e67c8a by _tools/render_examples.py -->
 <section class="example-crate">
     <h3>remoc-iroh-example</h3>
     <p class="example-crate-role">Lets an operator control a machine over a peer-to-peer connection.</p>
@@ -40,7 +40,7 @@ tokio = { version = <span class="s">"1"</span>, features = [<span class="s">"io-
 //! on another machine with the endpoint id that has been printed.
 </span>
 <span class="k">use</span> iroh::{Endpoint, EndpointId, endpoint::presets};
-<span class="k">use</span> remoc::{codec, prelude::*};
+<span class="k">use</span> remoc::prelude::*;
 <span class="k">use</span> std::{error::Error, sync::Arc, sync::Mutex, time::Duration};
 <span class="k">use</span> tokio::{
     io::{AsyncBufReadExt, BufReader, stdin},
@@ -178,9 +178,7 @@ tokio = { version = <span class="s">"1"</span>, features = [<span class="s">"io-
             <span class="c">// --- Remoc: provide our object ---
 </span>
             <span class="c">// The server executes the calls that are made using the client.
-</span>            <span class="c">// Current limitations of the Rust compiler require that we explicitly
-</span>            <span class="c">// specify the codec.
-</span>            <span class="k">let</span> (server, client) = MachineServerShared::&lt;_, codec::<span class="t">Default</span>&gt;::new(machine);
+</span>            <span class="k">let</span> (server, client) = MachineServerShared::new(machine);
 
             <span class="c">// Run Remoc over the stream and send the client to the operator.
 </span>            <span class="c">// This would look the same for a TCP connection or a Unix socket.

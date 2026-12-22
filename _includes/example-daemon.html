@@ -1,4 +1,4 @@
-<!-- generated from remoc 6536684 by _tools/render_examples.py -->
+<!-- generated from remoc 6e67c8a by _tools/render_examples.py -->
 <section class="example-crate">
     <h3>timer-daemon-example</h3>
     <p class="example-crate-role">A shared RPC interface, two binaries and local transport adapters in one package.</p>
@@ -115,7 +115,7 @@ tempfile = <span class="s">"3"</span></code></pre>
         <pre><code><span class="c">//! A foreground daemon that keeps timers alive independently of its clients.
 </span>
 <span class="k">use</span> clap::Parser;
-<span class="k">use</span> remoc::{codec, prelude::*};
+<span class="k">use</span> remoc::prelude::*;
 <span class="k">use</span> std::{collections::BTreeMap, sync::Arc};
 <span class="k">use</span> timer_daemon_example::{AddError, NewTimer, Timer, TimerService, TimerServiceServerShared, local};
 <span class="k">use</span> tokio::{
@@ -199,7 +199,7 @@ tempfile = <span class="s">"3"</span></code></pre>
     <span class="k">let</span> (reader, writer) = tokio::io::split(stream);
     <span class="c">// Each connection gets an RPC server calling the same shared Timers object.
 </span>    <span class="c">// new() also creates a transferable client handle; the object stays here.
-</span>    <span class="k">let</span> (server, client) = TimerServiceServerShared::&lt;_, codec::<span class="t">Default</span>&gt;::new(timers);
+</span>    <span class="k">let</span> (server, client) = TimerServiceServerShared::new(timers);
     <span class="c">// provide() establishes Remoc over the stream, sends the client handle as
 </span>    <span class="c">// the initial value, and starts the connection's background I/O task.
 </span>    <span class="c">// It returns after sending that value, not when the connection ends.
